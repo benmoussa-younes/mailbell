@@ -24,6 +24,8 @@ public partial class App : CoreApplication
 
     public override void OnFrameworkInitializationCompleted()
     {
+        base.OnFrameworkInitializationCompleted();
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
             Program.Host is { } host)
         {
@@ -39,7 +41,5 @@ public partial class App : CoreApplication
             host.ActivationRequested += () => Dispatcher.UIThread.Post(() => shell.Show());
             host.Activated += _ => Dispatcher.UIThread.Post(() => shell.Show());
         }
-
-        base.OnFrameworkInitializationCompleted();
     }
 }
