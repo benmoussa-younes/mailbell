@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Mailbell.App.Views;
 using Mailbell.Core.Presentation;
 
@@ -147,13 +148,11 @@ public sealed class ViewTests
     }
 
     [Fact]
-    public async Task The_reader_shows_the_body_and_the_mark_unread_button_raises()
+    public async Task The_reader_shows_the_body_without_its_own_action_buttons()
     {
         await HeadlessTestSession.RunAsync(() =>
         {
             var view = new MailbellView();
-            string? unread = null;
-            view.MarkUnreadRequested += id => unread = id;
             view.ShowSnapshot(Snapshot(reader: new MailReaderModel(
                 "first",
                 "Security update",
@@ -169,10 +168,12 @@ public sealed class ViewTests
             Assert.Equal("body text", view.Reader.BodyText);
             Assert.True(view.Reader.AttachmentsVisible);
             Assert.Contains("report.txt", view.Reader.AttachmentsText, StringComparison.Ordinal);
-
-            view.Reader.MarkUnreadButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-            Assert.Equal("first", unread);
+            Assert.DoesNotContain(
+                view.Reader.GetVisualDescendants().OfType<Button>(),
+                button => string.Equals(
+                    AutomationProperties.GetName(button),
+                    "Mark unread",
+                    StringComparison.Ordinal));
         });
     }
 
@@ -355,8 +356,161 @@ public sealed class ViewTests
             Assert.NotEmpty(AutomationProperties.GetName(view.MessageList) ?? string.Empty);
             Assert.NotEmpty(AutomationProperties.GetName(view.SourceList) ?? string.Empty);
             Assert.NotEmpty(AutomationProperties.GetName(view.MessageRows[0]) ?? string.Empty);
+            Assert.NotEmpty(AutomationProperties.GetName(view.ActionToolbar) ?? string.Empty);
         });
     }
+
+    [Fact]
+    public async Task The_toolbar_groups_glyph_buttons_with_tooltips_and_accessible_names()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot());
+
+            var children = view.ActionToolbar.Children;
+            Assert.Equal(10, children.Count);
+            var separators = children.OfType<Border>().ToArray();
+            Assert.Equal(3, separators.Length);
+            Assert.All(separators, separator => Assert.Contains("toolSeparator", separator.Classes));
+
+            var buttons = children.OfType<Button>().ToArray();
+            Assert.Equal(7, buttons.Length);
+            var names = buttons.Select(button => AutomationProperties.GetName(button)).ToArray();
+            Assert.Equal(
+                [
+                    "Refresh mail",
+                    "Mark read",
+                    "Mark unread",
+                    "Hide message",
+                    "Restore message",
+                    "Mark all read",
+                    "Show hidden messages",
+                ],
+                names);
+            Assert.All(buttons, button =>
+            {
+                Assert.Contains("tool", button.Classes);
+                Assert.NotEmpty(ToolTip.GetTip(button) as string ?? string.Empty);
+                var glyph = Assert.IsType<Avalonia.Controls.Shapes.Path>(button.Content);
+                Assert.NotNull(glyph.Data);
+                Assert.Contains("icon", glyph.Classes);
+            });
+        });
+    }
+
+    [Fact]
+    public async Task Toolbar_actions_enable_only_for_the_selected_message_state()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.ShowSnapshot(Snapshot());
+            Assert.False(view.MarkReadButton.IsEnabled);
+            Assert.False(view.MarkUnreadButton.IsEnabled);
+            Assert.False(view.DeleteButton.IsEnabled);
+            Assert.False(view.RestoreButton.IsEnabled);
+            Assert.True(view.RefreshButton.IsEnabled);
+            Assert.True(view.ShowDeletedButton.IsEnabled);
+
+            view.ShowSnapshot(Snapshot(selectedMessageId: "first"));
+            Assert.True(view.MarkReadButton.IsEnabled);
+            Assert.False(view.MarkUnreadButton.IsEnabled);
+            Assert.True(view.DeleteButton.IsEnabled);
+            Assert.False(view.RestoreButton.IsEnabled);
+            Assert.True(view.MarkAllButton.IsEnabled);
+
+            view.ShowSnapshot(Snapshot(selectedMessageId: "first", firstRead: true));
+            Assert.False(view.MarkReadButton.IsEnabled);
+            Assert.True(view.MarkUnreadButton.IsEnabled);
+            Assert.True(view.DeleteButton.IsEnabled);
+
+            view.ShowSnapshot(Snapshot(selectedMessageId: "first", showDeleted: true, firstRead: true, firstDeleted: true));
+            Assert.False(view.MarkReadButton.IsEnabled);
+            Assert.False(view.MarkUnreadButton.IsEnabled);
+            Assert.False(view.DeleteButton.IsEnabled);
+            Assert.True(view.RestoreButton.IsEnabled);
+        });
+    }
+
+    [Fact]
+    public async Task Toolbar_glyph_clicks_raise_the_view_events()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var refreshed = 0;
+            var markedAll = 0;
+            var showDeleted = 0;
+            string? markedRead = null;
+            string? markedUnread = null;
+            string? deleted = null;
+            string? restored = null;
+            view.RefreshRequested += () => refreshed++;
+            view.MarkAllReadRequested += () => markedAll++;
+            view.ShowDeletedToggled += () => showDeleted++;
+            view.MarkReadRequested += id => markedRead = id;
+            view.MarkUnreadRequested += id => markedUnread = id;
+            view.DeleteRequested += id => deleted = id;
+            view.RestoreRequested += id => restored = id;
+            view.ShowSnapshot(Snapshot(selectedMessageId: "first"));
+
+            Click(view.RefreshButton);
+            Click(view.MarkReadButton);
+            Click(view.MarkUnreadButton);
+            Click(view.DeleteButton);
+            Click(view.RestoreButton);
+            Click(view.MarkAllButton);
+            Click(view.ShowDeletedButton);
+
+            Assert.Equal(1, refreshed);
+            Assert.Equal(1, markedAll);
+            Assert.Equal(1, showDeleted);
+            Assert.Equal("first", markedRead);
+            Assert.Equal("first", markedUnread);
+            Assert.Equal("first", deleted);
+            Assert.Equal("first", restored);
+        });
+    }
+
+    [Fact]
+    public async Task The_show_hidden_toggle_reflects_the_snapshot_state()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.ShowSnapshot(Snapshot());
+            Assert.False(view.ShowDeletedButton.IsChecked);
+
+            view.ShowSnapshot(Snapshot(showDeleted: true));
+            Assert.True(view.ShowDeletedButton.IsChecked);
+        });
+    }
+
+    [Fact]
+    public async Task A_hidden_message_row_is_dimmed_and_announced_as_hidden()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var row = new MessageRowView(new MailMessageItem(
+                "id",
+                "System mail",
+                "root@example.test",
+                "subject",
+                "preview",
+                "2026-01-01 10:00",
+                true,
+                true));
+
+            Assert.True(row.IsDeleted);
+            Assert.False(row.IsUnread);
+            Assert.Contains("hidden", AutomationProperties.GetName(row), StringComparison.Ordinal);
+        });
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     [Fact]
     public async Task A_source_row_shows_the_warning_and_the_error_tooltip()
@@ -457,22 +611,27 @@ public sealed class ViewTests
         string searchText = "",
         string? error = null,
         MailReaderModel? reader = null,
-        string status = "Last scan 12:00:00") =>
+        string status = "Last scan 12:00:00",
+        string? selectedMessageId = null,
+        bool showDeleted = false,
+        bool firstRead = false,
+        bool firstDeleted = false) =>
         new(
             [
                 new MailSourceItem(null, "All mail", "2 messages", 2, 2, true, false, null),
                 new MailSourceItem("/var/mail/test", "System mail", "2 messages", 2, 2, false, false, null),
             ],
             [
-                new MailMessageItem("first", "System mail", "root@example.test", "Security update", "install ok", "2026-01-01 10:00", false),
+                new MailMessageItem("first", "System mail", "root@example.test", "Security update", "install ok", "2026-01-01 10:00", firstRead, firstDeleted),
                 new MailMessageItem("second", "System mail", "cron@example.test", "Cron report", "nothing", "2026-01-02 10:00", false),
             ],
             null,
-            null,
+            selectedMessageId,
             searchText,
             2,
             2,
             status,
             error,
-            reader);
+            reader,
+            showDeleted);
 }

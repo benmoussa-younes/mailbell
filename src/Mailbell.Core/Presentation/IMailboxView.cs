@@ -15,9 +15,17 @@ public interface IMailboxView : IView
 
     event Action<string> SearchChanged;
 
+    event Action<string> MarkReadRequested;
+
     event Action<string> MarkUnreadRequested;
 
+    event Action<string> DeleteRequested;
+
+    event Action<string> RestoreRequested;
+
     event Action MarkAllReadRequested;
+
+    event Action ShowDeletedToggled;
 
     void ShowSnapshot(MailboxViewSnapshot snapshot);
 

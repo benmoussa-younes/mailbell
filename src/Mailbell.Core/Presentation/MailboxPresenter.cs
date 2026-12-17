@@ -23,6 +23,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     private string? _selectedSourcePath;
     private string? _selectedMessageId;
     private string _search = string.Empty;
+    private bool _showDeleted;
     private MailMessageContent? _reader;
     private string? _error;
     private string _status = string.Empty;
@@ -52,8 +53,12 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         view.SourceSelected += path => Observe(SelectSourceAsync(path));
         view.MessageSelected += id => Observe(SelectMessageAsync(id));
         view.SearchChanged += text => SearchChanged(text);
+        view.MarkReadRequested += id => Observe(MarkReadAsync(id));
         view.MarkUnreadRequested += id => Observe(MarkUnreadAsync(id));
+        view.DeleteRequested += id => Observe(DeleteAsync(id));
+        view.RestoreRequested += id => Observe(RestoreAsync(id));
         view.MarkAllReadRequested += () => Observe(MarkAllReadAsync());
+        view.ShowDeletedToggled += () => Observe(ToggleShowDeletedAsync());
     }
 
     public MailboxScan? LastScan => _scan;
@@ -175,7 +180,10 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
             _selectedMessageId = messageId;
             _error = null;
-            UpdateReadState(summary, isRead: true);
+            if (!summary.IsDeleted)
+            {
+                UpdateReadState(summary, isRead: true);
+            }
 
             var result = await Task.Run(() => _service.ReadMessage(summary.SourcePath, messageId)).ConfigureAwait(true);
             if (!string.Equals(_selectedMessageId, messageId, StringComparison.Ordinal))
@@ -199,6 +207,145 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             SetBusy(false);
             _operationGate.Release();
         }
+    }
+
+    public async Task MarkReadAsync(string messageId)
+    {
+        await _operationGate.WaitAsync().ConfigureAwait(true);
+        SetBusy(true);
+        try
+        {
+            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
+            if (summary is null || summary.IsDeleted)
+            {
+                return;
+            }
+
+            UpdateReadState(summary, isRead: true);
+            Publish();
+        }
+        finally
+        {
+            SetBusy(false);
+            _operationGate.Release();
+        }
+    }
+
+    public async Task DeleteAsync(string messageId)
+    {
+        await _operationGate.WaitAsync().ConfigureAwait(true);
+        SetBusy(true);
+        try
+        {
+            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
+            if (summary is null || summary.IsDeleted)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.Delete(messageId)).ConfigureAwait(true);
+            if (result.TryGetError(out var error))
+            {
+                ShowError(error.Message);
+                return;
+            }
+
+            UpdateDeletedState(messageId, isDeleted: true);
+            if (string.Equals(_selectedMessageId, messageId, StringComparison.Ordinal))
+            {
+                _selectedMessageId = null;
+                _reader = null;
+            }
+
+            _error = null;
+            Publish();
+        }
+        finally
+        {
+            SetBusy(false);
+            _operationGate.Release();
+        }
+    }
+
+    public async Task RestoreAsync(string messageId)
+    {
+        await _operationGate.WaitAsync().ConfigureAwait(true);
+        SetBusy(true);
+        try
+        {
+            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
+            if (summary is null || !summary.IsDeleted)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.Restore(messageId)).ConfigureAwait(true);
+            if (result.TryGetError(out var error))
+            {
+                ShowError(error.Message);
+                return;
+            }
+
+            UpdateDeletedState(messageId, isDeleted: false);
+            _error = null;
+            Publish();
+        }
+        finally
+        {
+            SetBusy(false);
+            _operationGate.Release();
+        }
+    }
+
+    public async Task ToggleShowDeletedAsync()
+    {
+        await _operationGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            _showDeleted = !_showDeleted;
+            if (!_showDeleted)
+            {
+                ReconcileSelectionForVisibility();
+            }
+
+            Publish();
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    private void ReconcileSelectionForVisibility()
+    {
+        if (_selectedMessageId is null || _scan is null)
+        {
+            return;
+        }
+
+        var visible = FilterMessages(_scan, _selectedSourcePath, _search, _showDeleted);
+        if (!visible.Any(message => string.Equals(message.Id, _selectedMessageId, StringComparison.Ordinal)))
+        {
+            _selectedMessageId = null;
+            _reader = null;
+        }
+    }
+
+    private void UpdateDeletedState(string messageId, bool isDeleted)
+    {
+        if (_scan is null)
+        {
+            return;
+        }
+
+        _scan = _scan with
+        {
+            Messages = _scan.Messages
+                .Select(message => string.Equals(message.Id, messageId, StringComparison.Ordinal)
+                    ? message with { IsDeleted = isDeleted }
+                    : message)
+                .ToArray(),
+        };
     }
 
     public async Task MarkUnreadAsync(string messageId)
@@ -234,7 +381,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 return;
             }
 
-            var ids = FilterMessages(_scan, _selectedSourcePath, _search)
+            var ids = FilterMessages(_scan, _selectedSourcePath, _search, includeDeleted: false)
                 .Where(static message => !message.IsRead)
                 .Select(static message => (MailMessageSummary?)message)
                 .ToArray();
@@ -300,16 +447,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     public void SearchChanged(string search)
     {
         _search = search ?? string.Empty;
-        if (_selectedMessageId is not null && _scan is not null)
-        {
-            var visible = FilterMessages(_scan, _selectedSourcePath, _search);
-            if (!visible.Any(message => string.Equals(message.Id, _selectedMessageId, StringComparison.Ordinal)))
-            {
-                _selectedMessageId = null;
-                _reader = null;
-            }
-        }
-
+        ReconcileSelectionForVisibility();
         Publish();
     }
 
@@ -349,12 +487,14 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 0,
                 _status,
                 _error,
-                null));
+                null,
+                _showDeleted));
             return;
         }
 
         var all = _scan.Messages;
-        var filtered = FilterMessages(_scan, _selectedSourcePath, _search);
+        var visible = all.Where(static message => !message.IsDeleted).ToArray();
+        var filtered = FilterMessages(_scan, _selectedSourcePath, _search, _showDeleted);
         if (_selectedMessageId is not null &&
             !filtered.Any(message => string.Equals(message.Id, _selectedMessageId, StringComparison.Ordinal)))
         {
@@ -368,7 +508,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             _reader = null;
         }
 
-        var sourceItems = BuildSourceItems(_scan, all);
+        var sourceItems = BuildSourceItems(_scan, visible);
         var messageItems = filtered
             .Select(message => new MailMessageItem(
                 message.Id,
@@ -377,7 +517,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 message.Subject,
                 message.Preview,
                 FormatDate(message.Date),
-                message.IsRead))
+                message.IsRead,
+                message.IsDeleted))
             .ToArray();
 
         var reader = _reader is null ? null : new MailReaderModel(
@@ -396,25 +537,26 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             _selectedSourcePath,
             _selectedMessageId,
             _search,
-            all.Count(static message => !message.IsRead),
-            all.Count,
+            visible.Count(static message => !message.IsRead),
+            visible.Length,
             _status,
             _error,
-            reader));
+            reader,
+            _showDeleted));
     }
 
     private static List<MailSourceItem> BuildSourceItems(
         MailboxScan scan,
-        IReadOnlyList<MailMessageSummary> all)
+        MailMessageSummary[] all)
     {
         var items = new List<MailSourceItem>
         {
             new(
                 null,
                 "All mail",
-                string.Create(CultureInfo.InvariantCulture, $"{all.Count} messages"),
+                string.Create(CultureInfo.InvariantCulture, $"{all.Length} messages"),
                 all.Count(static message => !message.IsRead),
-                all.Count,
+                all.Length,
                 true,
                 false,
                 null),
@@ -444,9 +586,12 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     private static IReadOnlyList<MailMessageSummary> FilterMessages(
         MailboxScan scan,
         string? sourcePath,
-        string search)
+        string search,
+        bool includeDeleted)
     {
-        IEnumerable<MailMessageSummary> query = scan.Messages;
+        IEnumerable<MailMessageSummary> query = includeDeleted
+            ? scan.Messages
+            : scan.Messages.Where(static message => !message.IsDeleted);
         if (sourcePath is not null)
         {
             query = query.Where(message => string.Equals(message.SourcePath, sourcePath, StringComparison.Ordinal));

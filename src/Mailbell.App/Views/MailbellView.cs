@@ -5,6 +5,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Core.Mvp.Composition;
@@ -28,7 +29,13 @@ internal sealed class MailbellView : UserControl, IMailboxView
     private readonly ReaderPane _reader;
     private readonly TextBox _search;
     private readonly Button _refreshButton;
+    private readonly Button _markReadButton;
+    private readonly Button _markUnreadButton;
+    private readonly Button _deleteButton;
+    private readonly Button _restoreButton;
     private readonly Button _markAllButton;
+    private readonly ToggleButton _showDeletedButton;
+    private readonly StackPanel _toolbar;
     private readonly ProgressBar _progress;
     private readonly Border _progressSlot;
     private readonly TextBlock _unreadText;
@@ -72,26 +79,46 @@ internal sealed class MailbellView : UserControl, IMailboxView
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _refreshButton = new Button
+        _refreshButton = CreateToolButton("MailbellIconRefresh", "Refresh mail", () => RefreshRequested?.Invoke());
+        _refreshButton.IsEnabled = true;
+        _markReadButton = CreateToolButton("MailbellIconMarkRead", "Mark read", () => RaiseForSelected(id => MarkReadRequested?.Invoke(id)));
+        _markUnreadButton = CreateToolButton("MailbellIconMarkUnread", "Mark unread", () => RaiseForSelected(id => MarkUnreadRequested?.Invoke(id)));
+        _deleteButton = CreateToolButton("MailbellIconDelete", "Hide message", () => RaiseForSelected(id => DeleteRequested?.Invoke(id)));
+        _restoreButton = CreateToolButton("MailbellIconRestore", "Restore message", () => RaiseForSelected(id => RestoreRequested?.Invoke(id)));
+        _markAllButton = CreateToolButton("MailbellIconMarkAllRead", "Mark all read", () => MarkAllReadRequested?.Invoke());
+        _showDeletedButton = new ToggleButton
         {
-            Content = "Refresh",
-            Classes = { "flat" },
-            Margin = new Thickness(0, 0, 6, 0),
+            Content = CreateGlyph("MailbellIconShowDeleted"),
+            IsEnabled = true,
         };
-        AutomationProperties.SetName(_refreshButton, "Refresh mail");
-        _refreshButton.Click += (_, _) => RefreshRequested?.Invoke();
+        _showDeletedButton.Classes.Add("tool");
+        ToolTip.SetTip(_showDeletedButton, "Show hidden messages");
+        AutomationProperties.SetName(_showDeletedButton, "Show hidden messages");
+        _showDeletedButton.Click += (_, _) => ShowDeletedToggled?.Invoke();
 
-        _markAllButton = new Button
+        _toolbar = new StackPanel
         {
-            Content = "Mark all read",
-            Classes = { "flat" },
-            IsEnabled = false,
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                _refreshButton,
+                CreateSeparator(),
+                _markReadButton,
+                _markUnreadButton,
+                CreateSeparator(),
+                _deleteButton,
+                _restoreButton,
+                CreateSeparator(),
+                _markAllButton,
+                _showDeletedButton,
+            },
         };
-        _markAllButton.Click += (_, _) => MarkAllReadRequested?.Invoke();
+        AutomationProperties.SetName(_toolbar, "Mail actions");
 
         _statusText.Margin = new Thickness(12, 0, 0, 0);
         _statusText.TextTrimming = TextTrimming.CharacterEllipsis;
-        _refreshButton.Margin = new Thickness(0);
         _search.Margin = new Thickness(0, 0, 6, 0);
 
         var progressSlot = new Border
@@ -115,7 +142,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
             Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _search, progressSlot, _refreshButton, _markAllButton },
+            Children = { _search, progressSlot, _toolbar },
         };
         var toolbar = new Grid
         {
@@ -231,7 +258,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
         ThemeResources.Bind(messageBorder, Border.BorderBrushProperty, "BorderBrush");
 
         _reader = new ReaderPane();
-        _reader.MarkUnreadRequested += id => MarkUnreadRequested?.Invoke(id);
 
         _contentGrid = new Grid
         {
@@ -266,9 +292,17 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
     public event Action<string>? SearchChanged;
 
+    public event Action<string>? MarkReadRequested;
+
     public event Action<string>? MarkUnreadRequested;
 
+    public event Action<string>? DeleteRequested;
+
+    public event Action<string>? RestoreRequested;
+
     public event Action? MarkAllReadRequested;
+
+    public event Action? ShowDeletedToggled;
 
     internal IReadOnlyList<SourceRowView> SourceRows =>
         [.. _sourceList.Items.OfType<SourceRowView>()];
@@ -295,6 +329,18 @@ internal sealed class MailbellView : UserControl, IMailboxView
     internal bool IsCompactSourceVisible => _compactSource.IsVisible;
 
     internal Button MarkAllButton => _markAllButton;
+
+    internal Button MarkReadButton => _markReadButton;
+
+    internal Button MarkUnreadButton => _markUnreadButton;
+
+    internal Button DeleteButton => _deleteButton;
+
+    internal Button RestoreButton => _restoreButton;
+
+    internal ToggleButton ShowDeletedButton => _showDeletedButton;
+
+    internal StackPanel ActionToolbar => _toolbar;
 
     internal Border ProgressSlot => _progressSlot;
 
@@ -359,7 +405,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
                 CultureInfo.InvariantCulture,
                 $"{snapshot.UnreadCount} unread \u00b7 {snapshot.TotalCount} total");
             _statusText.Text = snapshot.StatusText;
-            _markAllButton.IsEnabled = snapshot.Messages.Any(static message => !message.IsRead);
+            UpdateToolbar(snapshot);
             _reader.Show(snapshot.Reader);
 
             if (snapshot.Messages.Count == 0)
@@ -526,6 +572,65 @@ internal sealed class MailbellView : UserControl, IMailboxView
         }
 
         return -1;
+    }
+
+    private void UpdateToolbar(MailboxViewSnapshot snapshot)
+    {
+        MailMessageItem? selected = null;
+        if (snapshot.SelectedMessageId is { } selectedId)
+        {
+            selected = snapshot.Messages.FirstOrDefault(message =>
+                string.Equals(message.Id, selectedId, StringComparison.Ordinal));
+        }
+
+        var active = selected is not null && !selected.IsDeleted;
+        _markReadButton.IsEnabled = active && !selected!.IsRead;
+        _markUnreadButton.IsEnabled = active && selected!.IsRead;
+        _deleteButton.IsEnabled = active;
+        _restoreButton.IsEnabled = selected is not null && selected.IsDeleted;
+        _markAllButton.IsEnabled = snapshot.Messages.Any(static message => !message.IsRead && !message.IsDeleted);
+        _showDeletedButton.IsChecked = snapshot.ShowDeleted;
+    }
+
+    private void RaiseForSelected(Action<string> raise)
+    {
+        if (_appliedMessageId is { Length: > 0 } id)
+        {
+            raise(id);
+        }
+    }
+
+    private static Button CreateToolButton(string iconKey, string name, Action clicked)
+    {
+        var button = new Button
+        {
+            Content = CreateGlyph(iconKey),
+            IsEnabled = false,
+        };
+        button.Classes.Add("tool");
+        ToolTip.SetTip(button, name);
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => clicked();
+        return button;
+    }
+
+    private static Avalonia.Controls.Shapes.Path CreateGlyph(string iconKey)
+    {
+        if (Application.Current?.TryFindResource(iconKey, out var value) != true || value is not Geometry geometry)
+        {
+            throw new InvalidOperationException(string.Concat("Missing toolbar glyph: ", iconKey));
+        }
+
+        var glyph = new Avalonia.Controls.Shapes.Path { Data = geometry };
+        glyph.Classes.Add("icon");
+        return glyph;
+    }
+
+    private static Border CreateSeparator()
+    {
+        var separator = new Border();
+        separator.Classes.Add("toolSeparator");
+        return separator;
     }
 
     private void ApplyError(string? message)
