@@ -20,8 +20,6 @@ internal sealed class ReaderPane : UserControl
     private readonly TextBlock _date;
     private readonly TextBlock _attachments;
     private readonly TextBox _body;
-    private readonly Button _markUnread;
-    private string? _messageId;
 
     internal ReaderPane()
     {
@@ -50,31 +48,12 @@ internal sealed class ReaderPane : UserControl
         };
         AutomationProperties.SetName(_body, "Message body");
 
-        _markUnread = new Button
-        {
-            Content = "Mark unread",
-            Classes = { "flat", "tool", "text" },
-            HorizontalAlignment = HorizontalAlignment.Right,
-            IsVisible = false,
-        };
-        _markUnread.Click += (_, _) =>
-        {
-            if (_messageId is { } id)
-            {
-                MarkUnreadRequested?.Invoke(id);
-            }
-        };
-
         var header = new StackPanel
         {
             Spacing = 4,
             Margin = new Thickness(0, 0, 0, 12),
             Children = { _subject, _from, _to, _date, _attachments },
         };
-        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(_markUnread, 1);
-        top.Children.Add(header);
-        top.Children.Add(_markUnread);
 
         _content = new Grid
         {
@@ -83,7 +62,7 @@ internal sealed class ReaderPane : UserControl
             IsVisible = false,
         };
         Grid.SetRow(_body, 1);
-        _content.Children.Add(top);
+        _content.Children.Add(header);
         _content.Children.Add(_body);
 
         _placeholder = new TextBlock
@@ -100,8 +79,6 @@ internal sealed class ReaderPane : UserControl
         Content = root;
     }
 
-    internal event Action<string>? MarkUnreadRequested;
-
     internal bool HasReader => _content.IsVisible;
 
     internal string SubjectText => _subject.Text ?? string.Empty;
@@ -112,20 +89,15 @@ internal sealed class ReaderPane : UserControl
 
     internal bool AttachmentsVisible => _attachments.IsVisible;
 
-    internal Button MarkUnreadButton => _markUnread;
-
     internal void Show(MailReaderModel? model)
     {
         if (model is null)
         {
-            _messageId = null;
             _content.IsVisible = false;
             _placeholder.IsVisible = true;
-            _markUnread.IsVisible = false;
             return;
         }
 
-        _messageId = model.Id;
         _subject.Text = model.Subject;
         _from.Text = string.Concat("From: ", model.From);
         _to.Text = string.Concat("To: ", model.To);
@@ -136,7 +108,6 @@ internal sealed class ReaderPane : UserControl
         _attachments.Text = hasAttachments
             ? string.Concat("Attachments: ", string.Join(", ", model.Attachments))
             : string.Empty;
-        _markUnread.IsVisible = true;
         _placeholder.IsVisible = false;
         _content.IsVisible = true;
     }
