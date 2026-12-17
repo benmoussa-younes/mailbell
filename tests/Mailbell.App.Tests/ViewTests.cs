@@ -4,6 +4,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -193,6 +194,101 @@ public sealed class ViewTests
 
             Assert.False(view.IsErrorVisible);
             Assert.Equal(string.Empty, view.ErrorText);
+        });
+    }
+
+    [Fact]
+    public async Task The_reader_constrains_the_reading_measure()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            Assert.Equal(960, view.Reader.ContentMaxWidth);
+        });
+    }
+
+    [Fact]
+    public async Task The_sidebar_uses_the_wider_source_column()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            Assert.Equal(240, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+        });
+    }
+
+    [Fact]
+    public async Task Escape_clears_the_search_box()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? search = null;
+            view.SearchChanged += text => search = text;
+            view.ShowSnapshot(Snapshot(searchText: "audit"));
+
+            view.SearchBox.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Escape,
+            });
+
+            Assert.Equal(string.Empty, view.SearchBox.Text);
+            Assert.Equal(string.Empty, search);
+        });
+    }
+
+    [Fact]
+    public async Task Empty_states_distinguish_no_mail_filter_miss_and_empty_source()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var sources = new[]
+            {
+                new MailSourceItem(null, "All mail", "0 messages", 0, 0, true, false, null),
+            };
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                null,
+                null,
+                string.Empty,
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No local mail", view.MessageEmpty.Heading);
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                null,
+                null,
+                "missing",
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No matching messages", view.MessageEmpty.Heading);
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                "/var/mail/test",
+                null,
+                string.Empty,
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No messages in this source", view.MessageEmpty.Heading);
         });
     }
 

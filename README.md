@@ -40,7 +40,7 @@ export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 tools/scripts/binaries/core-dependency.scs
 dotnet build Mailbell.slnx -c Release
 dotnet test  Mailbell.slnx -c Release --no-build
-packaging/build-deb.scs
+packaging/build-deb.sh
 sudo apt-get install ./artifacts/mailbell_0.2.0-1_amd64.deb
 ```
 

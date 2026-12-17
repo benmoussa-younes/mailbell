@@ -37,7 +37,7 @@ internal sealed class ShellWindow : IAsyncDisposable
         Window.Title = "Mailbell";
         Window.Width = 1_180;
         Window.Height = 760;
-        Window.MinWidth = 900;
+        Window.MinWidth = 720;
         Window.MinHeight = 600;
         Window.CloseBehavior = CloseBehavior.Quit;
 
@@ -107,6 +107,7 @@ internal sealed class ShellWindow : IAsyncDisposable
             return;
         }
 
+        _presenter.Stop();
         _lifetime.Cancel();
         try
         {
@@ -129,12 +130,21 @@ internal sealed class ShellWindow : IAsyncDisposable
     {
         try
         {
-            await _presenter.InitializeAsync().ConfigureAwait(true);
-            await _presenter.ActivateAsync().ConfigureAwait(true);
+            await _presenter.InitializeAsync(_lifetime.Token).ConfigureAwait(true);
+            await _presenter.ActivateAsync(_lifetime.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception exception)
         {
             _content.SetError(exception.Message);
+        }
+
+        if (_lifetime.IsCancellationRequested)
+        {
+            return;
         }
 
         _ = PollLoopAsync();

@@ -9,11 +9,13 @@ public static class MboxReader
 {
     private static readonly byte[] FromPrefix = "From "u8.ToArray();
 
-    public static IReadOnlyList<RawMessage> Split(byte[] data)
+    public static IReadOnlyList<RawMessage> Split(byte[] data) => [.. Enumerate(data)];
+
+    public static IEnumerable<RawMessage> Enumerate(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        var messages = new List<RawMessage>();
+        var index = 0;
         var currentSeparatorStart = -1;
         var currentContentStart = -1;
         var currentEnvelope = string.Empty;
@@ -35,11 +37,11 @@ public static class MboxReader
             {
                 if (currentContentStart >= 0)
                 {
-                    messages.Add(new RawMessage(
-                        messages.Count,
+                    yield return new RawMessage(
+                        index++,
                         currentContentStart,
                         lineStart - currentContentStart,
-                        currentEnvelope));
+                        currentEnvelope);
                 }
 
                 currentSeparatorStart = lineStart;
@@ -58,17 +60,15 @@ public static class MboxReader
 
         if (currentContentStart >= 0 && currentContentStart <= data.Length)
         {
-            messages.Add(new RawMessage(
-                messages.Count,
+            yield return new RawMessage(
+                index,
                 currentContentStart,
                 data.Length - currentContentStart,
-                currentEnvelope));
+                currentEnvelope);
         }
         else if (currentSeparatorStart < 0 && data.Length > 0)
         {
-            messages.Add(new RawMessage(0, 0, data.Length, string.Empty));
+            yield return new RawMessage(0, 0, data.Length, string.Empty);
         }
-
-        return messages;
     }
 }
