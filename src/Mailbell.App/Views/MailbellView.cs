@@ -43,6 +43,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
     private readonly Border _errorBanner;
     private readonly TextBlock _errorText;
     private readonly Grid _contentGrid;
+    private readonly GridSplitter _splitter;
     private IViewHost? _host;
     private IReadOnlyList<MailSourceItem> _sources = [];
     private IReadOnlyList<MailMessageItem> _messages = [];
@@ -59,9 +60,8 @@ internal sealed class MailbellView : UserControl, IMailboxView
         _search = new TextBox
         {
             PlaceholderText = "Search mail",
-            Width = 240,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(16, 0, 0, 0),
+            Margin = new Thickness(8, 8, 8, 0),
         };
         AutomationProperties.SetName(_search, "Search mail");
         _search.PropertyChanged += (_, args) =>
@@ -119,7 +119,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
         _statusText.Margin = new Thickness(12, 0, 0, 0);
         _statusText.TextTrimming = TextTrimming.CharacterEllipsis;
-        _search.Margin = new Thickness(0, 0, 6, 0);
 
         var progressSlot = new Border
         {
@@ -142,7 +141,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
             Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _search, progressSlot, _toolbar },
+            Children = { progressSlot, _toolbar },
         };
         var toolbar = new Grid
         {
@@ -245,9 +244,11 @@ internal sealed class MailbellView : UserControl, IMailboxView
         messageRegion.Children.Add(_messageList);
         messageRegion.Children.Add(_messageEmpty);
 
-        var messageColumn = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        Grid.SetRow(messageRegion, 1);
+        var messageColumn = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        Grid.SetRow(_search, 1);
+        Grid.SetRow(messageRegion, 2);
         messageColumn.Children.Add(_compactSource);
+        messageColumn.Children.Add(_search);
         messageColumn.Children.Add(messageRegion);
 
         var messageBorder = new Border
@@ -259,14 +260,26 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
         _reader = new ReaderPane();
 
-        _contentGrid = new Grid
+        _splitter = new GridSplitter
         {
-            ColumnDefinitions = new ColumnDefinitions("220,360,*"),
+            ResizeDirection = GridResizeDirection.Columns,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Background = Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Stretch,
         };
+        AutomationProperties.SetName(_splitter, "Resize message list");
+
+        _contentGrid = new Grid();
+        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(220)));
+        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(360)) { MinWidth = 220 });
+        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(5)));
+        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)) { MinWidth = 280 });
         Grid.SetColumn(messageBorder, 1);
-        Grid.SetColumn(_reader, 2);
+        Grid.SetColumn(_splitter, 2);
+        Grid.SetColumn(_reader, 3);
         _contentGrid.Children.Add(_sidebar);
         _contentGrid.Children.Add(messageBorder);
+        _contentGrid.Children.Add(_splitter);
         _contentGrid.Children.Add(_reader);
 
         var root = new Grid
@@ -341,6 +354,10 @@ internal sealed class MailbellView : UserControl, IMailboxView
     internal ToggleButton ShowDeletedButton => _showDeletedButton;
 
     internal StackPanel ActionToolbar => _toolbar;
+
+    internal GridSplitter LayoutSplitter => _splitter;
+
+    internal Grid ContentGrid => _contentGrid;
 
     internal Border ProgressSlot => _progressSlot;
 
@@ -478,9 +495,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
         var compact = width < CompactWidth;
         _sidebar.IsVisible = !compact;
         _compactSource.IsVisible = compact;
-        _contentGrid.ColumnDefinitions = compact
-            ? new ColumnDefinitions("0,360,*")
-            : new ColumnDefinitions("220,360,*");
+        _contentGrid.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 220);
     }
 
     private void PopulateSources(string? selectedPath)

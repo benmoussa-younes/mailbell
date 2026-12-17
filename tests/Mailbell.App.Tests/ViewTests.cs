@@ -326,6 +326,68 @@ public sealed class ViewTests
     }
 
     [Fact]
+    public async Task The_search_box_sits_above_the_message_list_inside_the_message_column()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_180, Height = 760 };
+            try
+            {
+                window.Show();
+                view.ShowSnapshot(Snapshot());
+                Dispatcher.UIThread.RunJobs();
+
+                var search = view.SearchBox.TranslatePoint(new Point(0, 0), view);
+                var list = view.MessageList.TranslatePoint(new Point(0, 0), view);
+                Assert.NotNull(search);
+                Assert.NotNull(list);
+                Assert.True(search.Value.Y < list.Value.Y);
+                Assert.InRange(search.Value.X, 220, 585);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task The_message_list_width_is_resizable_with_a_splitter()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_180, Height = 760 };
+            try
+            {
+                window.Show();
+                view.ShowSnapshot(Snapshot());
+                Dispatcher.UIThread.RunJobs();
+
+                var splitter = view.LayoutSplitter;
+                Assert.Equal(GridResizeDirection.Columns, splitter.ResizeDirection);
+                Assert.Equal(GridResizeBehavior.PreviousAndNext, splitter.ResizeBehavior);
+                Assert.Equal(2, Grid.GetColumn(splitter));
+                Assert.True(splitter.IsVisible);
+                Assert.Equal(220, view.ContentGrid.ColumnDefinitions[1].MinWidth);
+                Assert.Equal(280, view.ContentGrid.ColumnDefinitions[3].MinWidth);
+                Assert.Equal("Resize message list", AutomationProperties.GetName(splitter));
+
+                view.ContentGrid.ColumnDefinitions[1].Width = new GridLength(420);
+                view.ApplyLayout(900);
+
+                Assert.Equal(420, view.ContentGrid.ColumnDefinitions[1].Width.Value);
+                Assert.Equal(0, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
     public async Task An_identical_poll_snapshot_keeps_rows_and_search_caret()
     {
         await HeadlessTestSession.RunAsync(() =>

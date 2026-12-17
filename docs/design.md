@@ -38,10 +38,10 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 
 ```
 +--------------------------------------------------------------+
-|  Mailbell        [search.....]  [⟳] │ [✓ ✓̶] │ [🗑 ↺] │ [✓✓ 👁] |  header bar
+|  Mailbell                    [⟳] │ [✓ ✓̶] │ [🗑 ↺] │ [✓✓ 👁] |  header bar
 |  3 unread · last scan 12:04                                  |
 +-----------+--------------------------------+-----------------+
-| Sources   | Messages                       | Reading pane    |
+| Sources   | [search.....................]  | Reading pane    |
 |           |                                |                 |
 | All mail  | ● unattended-upgra…  12:03     | Subject         |
 | 4 unread  |   root · Security updates      | From / To / Date|
@@ -54,9 +54,10 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 +-----------+--------------------------------+-----------------+
 ```
 
-- Header bar: product title and summary on the left, search field, progress
-  slot and a grouped glyph toolbar on the right; uses Core.UI `CoreWindow`
-  chrome. The toolbar has four groups separated by `Border.toolSeparator`:
+- Header bar: product title and summary on the left, progress slot and a
+  grouped glyph toolbar on the right; uses Core.UI `CoreWindow` chrome. The
+  search field sits at the top of the message column, above the message list.
+  The toolbar has four groups separated by `Border.toolSeparator`:
   refresh; mark read and mark unread; hide and restore; mark all read and the
   show-hidden toggle. Each button uses `Button.tool` with a `Path.icon` glyph,
   a tooltip and an accessible name; enabled state follows the selected message.
@@ -64,7 +65,11 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
   (`N messages`), unread badge and a warning glyph with tooltip when a source is
   unreadable. Below 1000 px of content width the sidebar is replaced by a
   compact source combo box above the list and the first column collapses to 0 px.
-- Message list (360 px flexible): each row is two or three lines: line 1 has
+- Message column: a full-width search field above the list; a 5 px
+  `GridSplitter` between the message column and the reading pane resizes the
+  list (list minimum 220 px, reader minimum 280 px), and the chosen width
+  survives a layout change.
+- Message list (360 px default, resizable): each row is two or three lines: line 1 has
   unread dot (8 px accent), sender (semibold when unread), right-aligned date;
   line 2 subject; line 3 muted preview truncated with ellipsis. Selected row
   uses `SelectedBrush`; hover uses `HoverBrush`.

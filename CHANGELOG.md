@@ -8,6 +8,8 @@
 - Logical hide: the message id is stored in `state.json` (`DeletedIds`) and
   excluded from the list, counts, CLI output and notifications; show hidden
   lists rows dimmed and restore brings a message back; the mbox is untouched.
+- Search field moved above the message list; the list width is resizable with
+  a splitter between the list and the reader.
 - Unit tests for preview, text decoding and message identity, plus headless
   UI tests for the toolbar, hide/show/restore and end-to-end flows.
 

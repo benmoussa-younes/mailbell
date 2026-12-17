@@ -55,9 +55,11 @@ superseded-by: null
 
 - Clicking a source in the sidebar filters the list to that source; clicking
   "All mail" clears the source filter. Each row shows unread/total counts.
-- Typing in the search box filters by sender, subject and preview,
-  case-insensitively, within the selected source. Clearing the search restores
-  the full list.
+- The search box sits above the message list; typing in it filters by sender,
+  subject and preview, case-insensitively, within the selected source.
+  Clearing the search restores the full list.
+- Dragging the separator between the message list and the reading pane resizes
+  the list (minimum 220 px; the reading pane keeps at least 280 px).
 - The header shows the unread count (`N unread · N total`), the last scan time
   and the current error, if any.
 
