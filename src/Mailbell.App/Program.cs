@@ -3,9 +3,11 @@
 
 using Avalonia;
 using Core.Diagnostics;
+using Core.Platform;
 using Core.Platform.Linux;
 using Core.Security;
 using Core.UI.Hosting;
+using Mailbell.App.Adapters;
 using Mailbell.App.Cli;
 
 namespace Mailbell.App;
@@ -165,7 +167,7 @@ internal static class Program
             stateHome = Path.Combine(home, ".local", "state");
         }
 
-        var directory = Path.Combine(stateHome, "mailbell", "run");
+        var directory = Path.Combine(stateHome, "benmoussa", "mailbell", "run");
         Directory.CreateDirectory(directory);
         File.SetUnixFileMode(
             directory,
@@ -207,6 +209,6 @@ internal static class Program
         Vendor,
         Application,
         SingleInstance: singleInstance,
-        Platform: LinuxPlatform.Create(new XdgPathResolver()),
+        Platform: new CorePlatform(new XdgPathResolver(), new MailbellHostServices()),
         IncludeUserInSingleInstanceName: false);
 }

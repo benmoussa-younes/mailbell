@@ -42,7 +42,7 @@ public sealed class ApplicationTests
             var directory = Program.EnsureRuntimeDirectory();
 
             Assert.NotNull(directory);
-            Assert.StartsWith(root, directory, StringComparison.Ordinal);
+            Assert.Equal(Path.Combine(root, "benmoussa", "mailbell", "run"), directory);
             Assert.Equal(directory, Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"));
             Assert.Equal(
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
