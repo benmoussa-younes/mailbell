@@ -3,6 +3,7 @@
 
 using Mailbell.Core.Model;
 using Mailbell.Core.Services;
+using Mailbell.Core.State;
 using Mailbell.Core.Tests.Fakes;
 
 namespace Mailbell.Core.Tests;
@@ -325,6 +326,106 @@ public sealed class MailboxServiceTests
 
         Assert.True(result.TryGetValue(out var scan));
         Assert.Equal(now, scan.ScannedAt);
+    }
+
+    [Fact]
+    public void Deleting_a_message_persists_across_instances_and_leave_the_source_intact()
+    {
+        var (service, files, store) = Create();
+        var content = Samples.Message("root@example.test", "first", "body one");
+        files.SetFile(SourcePath, content);
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        var id = snapshot.Messages[0].Id;
+
+        Assert.True(service.Delete(id).TryGetValue(out var changed));
+        Assert.True(changed);
+        Assert.Equal(content, System.Text.Encoding.UTF8.GetString(files.Files[SourcePath]));
+
+        var reloaded = new MailboxService(files, store);
+        var next = reloaded.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.True(nextScan.Messages[0].IsDeleted);
+        Assert.Equal(0, nextScan.Sources[0].UnreadCount);
+        Assert.NotNull(reloaded.ReadMessage(SourcePath, id).Value);
+    }
+
+    [Fact]
+    public void Restoring_a_deleted_message_shows_it_again()
+    {
+        var (service, files, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        var id = snapshot.Messages[0].Id;
+        service.Delete(id);
+
+        Assert.True(service.Restore(id).TryGetValue(out var changed));
+        Assert.True(changed);
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.False(nextScan.Messages[0].IsDeleted);
+        Assert.Equal(1, nextScan.Sources[0].UnreadCount);
+        Assert.False(service.Restore(id).Value);
+    }
+
+    [Fact]
+    public void A_deleted_id_that_disappears_is_pruned_from_the_state()
+    {
+        var (service, files, _) = Create();
+        var message = Samples.Message("root@example.test", "first", "body one");
+        files.SetFile(SourcePath, message);
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        service.Delete(snapshot.Messages[0].Id);
+
+        files.SetFile(SourcePath, string.Empty);
+        service.Scan([new MailboxSource("System mail", SourcePath)]);
+        files.SetFile(SourcePath, message);
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.False(nextScan.Messages[0].IsDeleted);
+    }
+
+    [Fact]
+    public void A_deleted_id_is_not_reported_as_new_mail()
+    {
+        var (probe, files, _) = Create();
+        var message = Samples.Message("root@example.test", "first", "body one");
+        files.SetFile(SourcePath, message);
+        var scan = probe.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        var id = snapshot.Messages[0].Id;
+
+        var filesWithMessage = new FakeMailboxFileSystem();
+        filesWithMessage.SetFile(SourcePath, message);
+        var store = new MemoryStateStore();
+        store.SetState(new MailState { Initialized = true, DeletedIds = [id] });
+        var service = new MailboxService(filesWithMessage, store);
+
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.Empty(nextScan.NewMessages);
+        Assert.True(nextScan.Messages[0].IsDeleted);
+    }
+
+    [Fact]
+    public void A_delete_save_failure_keeps_the_message_visible()
+    {
+        var (service, files, store) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        store.FailSave = true;
+
+        var deleted = service.Delete(snapshot.Messages[0].Id);
+
+        Assert.False(deleted.IsSuccess);
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.False(nextScan.Messages[0].IsDeleted);
     }
 
     [Fact]

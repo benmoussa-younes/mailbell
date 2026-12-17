@@ -13,19 +13,17 @@ A Debian GNOME workstation receives local mail from its own security, package an
 audit tools, but GNOME ships no reader and `bsd-mailx` only works in a terminal.
 Mailbell fills that gap without running a daemon or an MTA and without risking
 the mail spool: it never locks or rewrites an mbox, keeps read state in its own
-owner-only state file and renders message bodies as plain text.
+owner-only state file (with hidden message ids) and renders message bodies as
+plain text.
 
 - **GUI**: three regions — sources, messages, reader — with source filter,
-  search, unread counts, mark unread and mark all read.
+  search, unread counts and a grouped glyph toolbar for refresh, mark
+  read/unread, hide, restore, mark all read and show hidden messages.
 - **Safe parser**: mboxo/mboxrd, folded and encoded headers, quoted-printable,
   base64, nested multipart, HTML-to-text, Latin-1 and UTF-8.
 - **Headless CLI**: `mailbell --list`, `mailbell --show <id>`,
   `mailbell --self-test`.
 - **Small footprint**: .NET 10 Native AOT binary, no runtime, no web engine.
-
-Documentation: [specification](docs/specification.md),
-[architecture](docs/architecture.md), [user experience](docs/ux.md) and
-[design](docs/design.md).
 
 ## Get started
 
@@ -43,7 +41,7 @@ tools/scripts/binaries/core-dependency.scs
 dotnet build Mailbell.slnx -c Release
 dotnet test  Mailbell.slnx -c Release --no-build
 packaging/build-deb.sh
-sudo apt-get install ./artifacts/mailbell_0.1.0-1_amd64.deb
+sudo apt-get install ./artifacts/mailbell_0.2.0-1_amd64.deb
 ```
 
 First check:
@@ -68,4 +66,4 @@ lives in `$XDG_STATE_HOME/benmoussa/mailbell/state.json`.
 ## Who maintains it
 
 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com> maintains Mailbell. The
-product is at version 0.1.0 on Core v0.4.2.
+product is at version 0.2.0 on Core v0.5.0.

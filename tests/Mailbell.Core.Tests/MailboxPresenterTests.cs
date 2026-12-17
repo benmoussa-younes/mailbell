@@ -285,6 +285,185 @@ public sealed class MailboxPresenterTests
     }
 
     [Fact]
+    public async Task Mark_unread_and_mark_read_toggle_the_selected_message_and_keep_the_reader()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.SelectMessageAsync(id);
+        Assert.True(view.LastSnapshot!.Messages[0].IsRead);
+
+        await presenter.MarkUnreadAsync(id);
+
+        Assert.False(view.LastSnapshot!.Messages[0].IsRead);
+        Assert.Equal(1, view.LastSnapshot.UnreadCount);
+        Assert.Equal(id, view.LastSnapshot.SelectedMessageId);
+        Assert.NotNull(view.LastSnapshot.Reader);
+
+        await presenter.MarkReadAsync(id);
+
+        Assert.True(view.LastSnapshot!.Messages[0].IsRead);
+        Assert.Equal(0, view.LastSnapshot.UnreadCount);
+        Assert.NotNull(view.LastSnapshot.Reader);
+    }
+
+    [Fact]
+    public async Task Deleting_the_selected_message_hides_it_clears_the_reader_and_persists()
+    {
+        var (presenter, view, files, _, store) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.SelectMessageAsync(id);
+
+        await presenter.DeleteAsync(id);
+
+        var snapshot = view.LastSnapshot!;
+        Assert.Empty(snapshot.Messages);
+        Assert.Null(snapshot.Reader);
+        Assert.Null(snapshot.SelectedMessageId);
+        Assert.Equal(0, snapshot.TotalCount);
+        Assert.Equal(0, snapshot.UnreadCount);
+        Assert.Equal(0, snapshot.Sources[0].TotalCount);
+
+        var secondView = new FakeMailboxView();
+        var second = new MailboxPresenter(secondView, new MailboxService(files, store), Home, "test");
+        await second.InitializeAsync();
+        Assert.Empty(secondView.LastSnapshot!.Messages);
+        Assert.Equal(0, secondView.LastSnapshot.UnreadCount);
+        Assert.Equal(0, secondView.LastSnapshot.TotalCount);
+        Assert.False(secondView.LastSnapshot.ShowDeleted);
+    }
+
+    [Fact]
+    public async Task Showing_hidden_messages_lists_them_and_restore_brings_one_back()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.DeleteAsync(id);
+
+        await presenter.ToggleShowDeletedAsync();
+
+        var hidden = Assert.Single(view.LastSnapshot!.Messages);
+        Assert.True(hidden.IsDeleted);
+        Assert.Equal(id, hidden.Id);
+        Assert.True(view.LastSnapshot.ShowDeleted);
+        Assert.Equal(0, view.LastSnapshot.TotalCount);
+
+        await presenter.RestoreAsync(id);
+
+        var restored = Assert.Single(view.LastSnapshot!.Messages);
+        Assert.False(restored.IsDeleted);
+        Assert.Equal(1, view.LastSnapshot.TotalCount);
+        Assert.Equal(1, view.LastSnapshot.UnreadCount);
+    }
+
+    [Fact]
+    public async Task Selecting_a_hidden_message_reads_it_without_marking_it_read()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.DeleteAsync(id);
+        await presenter.ToggleShowDeletedAsync();
+
+        await presenter.SelectMessageAsync(id);
+
+        Assert.NotNull(view.LastSnapshot!.Reader);
+        Assert.Equal("body one", view.LastSnapshot.Reader!.Body);
+        Assert.False(view.LastSnapshot.Messages[0].IsRead);
+
+        await presenter.ToggleShowDeletedAsync();
+
+        Assert.Null(view.LastSnapshot!.SelectedMessageId);
+        Assert.Null(view.LastSnapshot.Reader);
+    }
+
+    [Fact]
+    public async Task Mark_all_read_skips_hidden_messages_and_counts_exclude_them()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(
+            SourcePath,
+            string.Concat(
+                Samples.Message("root@example.test", "first", "body one"),
+                "\n",
+                Samples.Message("root@example.test", "second", "body two")));
+        await presenter.InitializeAsync();
+        var first = view.LastSnapshot!.Messages.Single(message => message.Subject == "first");
+        await presenter.DeleteAsync(first.Id);
+        await presenter.ToggleShowDeletedAsync();
+
+        await presenter.MarkAllReadAsync();
+
+        var hidden = view.LastSnapshot!.Messages.Single(message => message.Subject == "first");
+        var visible = view.LastSnapshot.Messages.Single(message => message.Subject == "second");
+        Assert.True(hidden.IsDeleted);
+        Assert.False(hidden.IsRead);
+        Assert.True(visible.IsRead);
+        Assert.Equal(0, view.LastSnapshot.UnreadCount);
+        Assert.Equal(1, view.LastSnapshot.TotalCount);
+    }
+
+    [Fact]
+    public async Task A_delete_failure_shows_an_error_and_keeps_the_message_visible()
+    {
+        var (presenter, view, files, _, store) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        store.FailSave = true;
+
+        await presenter.DeleteAsync(id);
+
+        Assert.Single(view.LastSnapshot!.Messages);
+        Assert.False(view.LastSnapshot.Messages[0].IsDeleted);
+        Assert.NotNull(view.Error);
+    }
+
+    [Fact]
+    public async Task Toolbar_events_reach_the_presenter()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.SelectMessageAsync(id);
+
+        view.RaiseDelete(id);
+        await WaitUntilAsync(() => view.LastSnapshot!.Messages.Count == 0);
+        Assert.Null(view.LastSnapshot!.Reader);
+
+        view.RaiseShowDeletedToggled();
+        await WaitUntilAsync(() => view.LastSnapshot!.Messages.Count == 1);
+        Assert.True(view.LastSnapshot!.ShowDeleted);
+
+        view.RaiseRestore(id);
+        await WaitUntilAsync(() => !view.LastSnapshot!.Messages[0].IsDeleted);
+        Assert.True(view.LastSnapshot!.Messages[0].IsDeleted == false);
+
+        view.RaiseMarkUnread(id);
+        await WaitUntilAsync(() => !view.LastSnapshot!.Messages[0].IsRead);
+        view.RaiseMarkRead(id);
+        await WaitUntilAsync(() => view.LastSnapshot!.Messages[0].IsRead);
+        Assert.Equal(0, view.LastSnapshot!.UnreadCount);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var attempt = 0; attempt < 100 && !condition(); attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
+    }
+
+    [Fact]
     public async Task An_event_handler_failure_is_reported_on_the_view()
     {
         var (presenter, view, _, _, _) = Create();

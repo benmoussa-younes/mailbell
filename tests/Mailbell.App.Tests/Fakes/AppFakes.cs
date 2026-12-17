@@ -111,9 +111,17 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
 
     public event Action<string>? SearchChanged;
 
+    public event Action<string>? MarkReadRequested;
+
     public event Action<string>? MarkUnreadRequested;
 
+    public event Action<string>? DeleteRequested;
+
+    public event Action<string>? RestoreRequested;
+
     public event Action? MarkAllReadRequested;
+
+    public event Action? ShowDeletedToggled;
 
     public void ShowSnapshot(Mailbell.Core.Presentation.MailboxViewSnapshot snapshot) => LastSnapshot = snapshot;
 
@@ -133,7 +141,15 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
 
     internal void RaiseSearchChanged(string text) => SearchChanged?.Invoke(text);
 
+    internal void RaiseMarkRead(string id) => MarkReadRequested?.Invoke(id);
+
     internal void RaiseMarkUnread(string id) => MarkUnreadRequested?.Invoke(id);
 
+    internal void RaiseDelete(string id) => DeleteRequested?.Invoke(id);
+
+    internal void RaiseRestore(string id) => RestoreRequested?.Invoke(id);
+
     internal void RaiseMarkAllRead() => MarkAllReadRequested?.Invoke();
+
+    internal void RaiseShowDeletedToggled() => ShowDeletedToggled?.Invoke();
 }

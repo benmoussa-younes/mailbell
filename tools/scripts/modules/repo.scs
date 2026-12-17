@@ -128,9 +128,14 @@ public function problems_from(label: string, outcome: result<process_result, err
 }
 
 public function mkdir(base: path, directory: string) -> boolean {
-    match process.run(process.request("mkdir", ["-p", directory]).with_working_directory(base)) {
-        ok(completed) => {
-            return completed.exit_code == 0
+    let target = directory.to_path()
+    let mutable resolved = target
+    if not target.is_absolute() {
+        resolved = base / target
+    }
+    match filesystem.make_directory_tree(resolved) {
+        ok(_) => {
+            return true
         }
         error(_) => {
             return false

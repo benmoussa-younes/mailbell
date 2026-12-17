@@ -20,7 +20,8 @@ public sealed record MailMessageItem(
     string Subject,
     string Preview,
     string DateText,
-    bool IsRead);
+    bool IsRead,
+    bool IsDeleted = false);
 
 public sealed record MailReaderModel(
     string Id,
@@ -42,4 +43,5 @@ public sealed record MailboxViewSnapshot(
     int TotalCount,
     string StatusText,
     string? Error,
-    MailReaderModel? Reader);
+    MailReaderModel? Reader,
+    bool ShowDeleted = false);

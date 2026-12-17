@@ -38,7 +38,7 @@ internal sealed class MessageRowView : UserControl
         _sender = new TextBlock
         {
             Text = item.From,
-            FontWeight = item.IsRead ? FontWeight.Normal : FontWeight.SemiBold,
+            FontWeight = item.IsRead || item.IsDeleted ? FontWeight.Normal : FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         _date = new TextBlock
@@ -76,13 +76,19 @@ internal sealed class MessageRowView : UserControl
         Grid.SetColumn(stack, 1);
         grid.Children.Add(_dot);
         grid.Children.Add(stack);
+        if (item.IsDeleted)
+        {
+            grid.Opacity = 0.55;
+        }
+
         Content = grid;
 
+        var state = item.IsDeleted ? "hidden" : item.IsRead ? "read" : "unread";
         AutomationProperties.SetName(
             this,
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"{item.Subject}, from {item.From}, {item.DateText}, {(item.IsRead ? "read" : "unread")}"));
+                $"{item.Subject}, from {item.From}, {item.DateText}, {state}"));
     }
 
     internal MailMessageItem Item { get; }
@@ -98,4 +104,6 @@ internal sealed class MessageRowView : UserControl
     internal string DateText => _date.Text ?? string.Empty;
 
     internal bool IsUnread => _dot.IsVisible;
+
+    internal bool IsDeleted => Item.IsDeleted;
 }

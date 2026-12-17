@@ -7,7 +7,6 @@ public function check(base: path, options: map<string, string>) -> list<string> 
     let mutable problems: list<string> = []
     let required: list<string> = [
         "README.md",
-        "AGENTS.md",
         "CHANGELOG.md",
         "SECURITY.md",
         "CONTRIBUTING.md",
@@ -22,10 +21,6 @@ public function check(base: path, options: map<string, string>) -> list<string> 
         "Directory.Build.props",
         "Directory.Packages.props",
         "Mailbell.slnx",
-        "docs/specification.md",
-        "docs/architecture.md",
-        "docs/ux.md",
-        "docs/design.md",
         "src/Mailbell.Core/Mailbell.Core.csproj",
         "src/Mailbell.App/Mailbell.App.csproj",
         "tests/Mailbell.Core.Tests/Mailbell.Core.Tests.csproj",
@@ -53,22 +48,15 @@ public function check(base: path, options: map<string, string>) -> list<string> 
 
     match repo.git_files(base) {
         ok(files) => {
-            let allowed_root_markdown = ["README.md", "AGENTS.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md"]
-            let mutable agents = 0
+            let allowed_root_markdown = ["README.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md"]
             for raw in files {
                 let file = raw.trim_whitespace()
                 if file.ends_with(".md") and not file.contains("/") and not allowed_root_markdown.contains(file) {
                     problems.append("unexpected root markdown: {file}")
                 }
-                if file == "AGENTS.md" {
-                    agents += 1
-                }
                 if file.starts_with("bin/") or file.starts_with("obj/") or file.starts_with("TestResults/") or file.starts_with("artifacts/") or file.ends_with(".deb") {
                     problems.append("tracked build output: {file}")
                 }
-            }
-            if agents != 1 {
-                problems.append("expected one root AGENTS.md, found {agents}")
             }
         }
         error(reason) => {

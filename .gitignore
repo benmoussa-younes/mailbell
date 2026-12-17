@@ -17,7 +17,7 @@ experiments/
 *.binlog
 TestResults/
 
-# Local agent and editor state; the repository keeps one root AGENTS.md.
+# Local agent and editor state.
 .opencode/
 .agents/
 .vscode/

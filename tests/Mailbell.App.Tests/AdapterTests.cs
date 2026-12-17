@@ -121,6 +121,7 @@ public sealed class AdapterTests : IDisposable
             Initialized = true,
             KnownIds = ["one", "two"],
             ReadIds = ["two"],
+            DeletedIds = ["three"],
         };
 
         Assert.True(store.Save(state).IsSuccess);
@@ -130,6 +131,7 @@ public sealed class AdapterTests : IDisposable
         Assert.True(restored.Initialized);
         Assert.Equal(["one", "two"], restored.KnownIds);
         Assert.Equal(["two"], restored.ReadIds);
+        Assert.Equal(["three"], restored.DeletedIds);
         Assert.Equal(
             UnixFileMode.UserRead | UnixFileMode.UserWrite,
             File.GetUnixFileMode(statePath));
