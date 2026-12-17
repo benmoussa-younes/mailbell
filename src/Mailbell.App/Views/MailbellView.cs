@@ -36,8 +36,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
     private readonly Button _markAllButton;
     private readonly ToggleButton _showDeletedButton;
     private readonly StackPanel _toolbar;
-    private readonly ProgressBar _progress;
-    private readonly Border _progressSlot;
     private readonly TextBlock _unreadText;
     private readonly TextBlock _statusText;
     private readonly Border _errorBanner;
@@ -70,13 +68,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
             {
                 SearchChanged?.Invoke(_search.Text ?? string.Empty);
             }
-        };
-
-        _progress = new ProgressBar
-        {
-            IsIndeterminate = true,
-            IsVisible = false,
-            VerticalAlignment = VerticalAlignment.Center,
         };
 
         _refreshButton = CreateToolButton("MailbellIconRefresh", "Refresh mail", () => RefreshRequested?.Invoke());
@@ -120,15 +111,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
         _statusText.Margin = new Thickness(12, 0, 0, 0);
         _statusText.TextTrimming = TextTrimming.CharacterEllipsis;
 
-        var progressSlot = new Border
-        {
-            Width = 72,
-            Height = 20,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = _progress,
-        };
-        _progressSlot = progressSlot;
-
         var left = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -141,7 +123,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
             Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { progressSlot, _toolbar },
+            Children = { _toolbar },
         };
         var toolbar = new Grid
         {
@@ -335,8 +317,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
     internal bool IsErrorVisible => _errorBanner.IsVisible;
 
-    internal bool IsProgressVisible => _progress.IsVisible;
-
     internal bool IsSidebarVisible => _sidebar.IsVisible;
 
     internal bool IsCompactSourceVisible => _compactSource.IsVisible;
@@ -358,8 +338,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
     internal GridSplitter LayoutSplitter => _splitter;
 
     internal Grid ContentGrid => _contentGrid;
-
-    internal Border ProgressSlot => _progressSlot;
 
     internal Button RefreshButton => _refreshButton;
 
@@ -448,7 +426,9 @@ internal sealed class MailbellView : UserControl, IMailboxView
         PublishHost(snapshot);
     }
 
-    public void SetBusy(bool busy) => _progress.IsVisible = busy;
+    public void SetBusy(bool busy)
+    {
+    }
 
     public void ShowError(CoreError error)
     {

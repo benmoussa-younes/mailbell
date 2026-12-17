@@ -197,21 +197,6 @@ public sealed class ViewTests
     }
 
     [Fact]
-    public async Task Busy_toggles_the_progress_bar()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-
-            view.SetBusy(true);
-            Assert.True(view.IsProgressVisible);
-
-            view.SetBusy(false);
-            Assert.False(view.IsProgressVisible);
-        });
-    }
-
-    [Fact]
     public async Task The_narrow_layout_hides_the_sidebar_and_shows_the_compact_source()
     {
         await HeadlessTestSession.RunAsync(() =>
@@ -309,11 +294,6 @@ public sealed class ViewTests
                 Dispatcher.UIThread.RunJobs();
                 var initial = SearchPosition(view);
 
-                view.SetBusy(true);
-                Dispatcher.UIThread.RunJobs();
-                Assert.Equal(initial, SearchPosition(view));
-
-                view.SetBusy(false);
                 view.ShowSnapshot(Snapshot(status: "Last scan 23:59:59"));
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(initial, SearchPosition(view));
