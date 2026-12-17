@@ -169,6 +169,21 @@ public sealed class AdapterTests : IDisposable
     }
 
     [Fact]
+    public void The_state_store_rejects_null_state_lists()
+    {
+        var statePath = Path.Combine(_root, "state.json");
+        File.WriteAllText(
+            statePath,
+            "{\"initialized\":true,\"knownIds\":null,\"readIds\":[],\"deletedIds\":[]}");
+        var store = new JsonMailStateStore(statePath, new LinuxAtomicFileWriterFactory(), new LinuxFileSystemAdapter());
+
+        var loaded = store.Load();
+
+        Assert.False(loaded.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.StateUnreadable, loaded.Error.Code);
+    }
+
+    [Fact]
     public void The_state_store_refuses_a_symbolic_link()
     {
         var target = Path.Combine(_root, "target.json");

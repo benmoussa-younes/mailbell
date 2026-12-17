@@ -12,4 +12,12 @@ public sealed class MailState
     public List<string> ReadIds { get; set; } = [];
 
     public List<string> DeletedIds { get; set; } = [];
+
+    public bool HasValidLists() =>
+        KnownIds is not null &&
+        ReadIds is not null &&
+        DeletedIds is not null &&
+        KnownIds.All(static id => !string.IsNullOrWhiteSpace(id)) &&
+        ReadIds.All(static id => !string.IsNullOrWhiteSpace(id)) &&
+        DeletedIds.All(static id => !string.IsNullOrWhiteSpace(id));
 }

@@ -61,7 +61,8 @@ public sealed class MailboxService
     {
         EnsureState();
         var errors = new List<MailboxSourceError>();
-        var messages = new List<MailMessageSummary>();
+        var messages = new SortedSet<MailMessageSummary>(Comparer<MailMessageSummary>.Create(CompareMessages));
+        var totalMessages = 0;
         var sourceInfos = new List<MailboxSourceInfo>();
 
         foreach (var source in sources)
@@ -74,13 +75,12 @@ public sealed class MailboxService
                 continue;
             }
 
-            var rawMessages = MboxReader.Split(data);
             var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
             var messageCount = 0;
             var unread = 0;
             string? firstError = null;
 
-            foreach (var raw in rawMessages)
+            foreach (var raw in MboxReader.Enumerate(data))
             {
                 if (raw.Length > MaxMessageBytes)
                 {
@@ -113,22 +113,26 @@ public sealed class MailboxService
                     parsed.SizeBytes,
                     isRead,
                     isDeleted));
+                totalMessages++;
+                if (messages.Count > MaxMessages)
+                {
+                    messages.Remove(messages.Max!);
+                }
             }
 
             sourceInfos.Add(new MailboxSourceInfo(source.Name, source.Path, true, messageCount, unread, firstError));
         }
 
-        var ordered = messages
-            .OrderByDescending(static message => message.Date ?? DateTimeOffset.MinValue)
-            .ThenBy(static message => message.SourceName, StringComparer.Ordinal)
-            .ThenBy(static message => message.Index)
-            .Take(MaxMessages)
-            .ToArray();
-        if (messages.Count > MaxMessages)
+        var ordered = messages.ToArray();
+        if (totalMessages > MaxMessages)
         {
             errors.Add(new MailboxSourceError("scan", "The message list was truncated to the newest messages."));
         }
 
+        var previousKnown = new HashSet<string>(_known!, StringComparer.Ordinal);
+        var previousRead = new HashSet<string>(_read!, StringComparer.Ordinal);
+        var previousDeleted = new HashSet<string>(_deleted!, StringComparer.Ordinal);
+        var previousInitialized = _state!.Initialized;
         var newMessages = new List<MailMessageSummary>();
         if (_state!.Initialized)
         {
@@ -150,7 +154,10 @@ public sealed class MailboxService
             _known!.Add(message.Id);
         }
 
-        var hasSourceErrors = errors.Exists(static error => !string.Equals(error.Path, "state", StringComparison.Ordinal));
+        var hasSourceErrors = errors.Exists(
+            static error =>
+                !string.Equals(error.Path, "state", StringComparison.Ordinal) &&
+                !string.Equals(error.Path, "scan", StringComparison.Ordinal));
         if (!hasSourceErrors)
         {
             var present = ordered.Select(static message => message.Id).ToHashSet(StringComparer.Ordinal);
@@ -168,6 +175,14 @@ public sealed class MailboxService
         var saved = SaveState();
         if (saved.TryGetError(out var saveError))
         {
+            _known = previousKnown;
+            _read = previousRead;
+            _deleted = previousDeleted;
+            _state!.Initialized = previousInitialized;
+            _state.KnownIds = [.. _known];
+            _state.ReadIds = [.. _read];
+            _state.DeletedIds = [.. _deleted];
+            newMessages.Clear();
             errors.Add(new MailboxSourceError("state", saveError.Message));
         }
 
@@ -193,7 +208,7 @@ public sealed class MailboxService
             }
 
             var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var raw in MboxReader.Split(data))
+            foreach (var raw in MboxReader.Enumerate(data))
             {
                 if (raw.Length > MaxMessageBytes)
                 {
@@ -235,16 +250,39 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
-            _known!.Add(messageId);
-            var changed = isRead ? _read!.Add(messageId) : _read!.Remove(messageId);
+            var changed = isRead ? !_read!.Contains(messageId) : _read!.Contains(messageId);
             if (!changed)
             {
                 return Result<bool>.Success(false);
             }
 
+            var knownAdded = _known!.Add(messageId);
+            if (isRead)
+            {
+                _read!.Add(messageId);
+            }
+            else
+            {
+                _read!.Remove(messageId);
+            }
+
             var saved = SaveState();
             if (saved.TryGetError(out var error))
             {
+                if (isRead)
+                {
+                    _read!.Remove(messageId);
+                }
+                else
+                {
+                    _read!.Add(messageId);
+                }
+
+                if (knownAdded)
+                {
+                    _known.Remove(messageId);
+                }
+
                 return Result<bool>.Failure(error);
             }
 
@@ -260,6 +298,8 @@ public sealed class MailboxService
         {
             EnsureState();
             var count = 0;
+            var addedRead = new List<string>();
+            var addedKnown = new List<string>();
             foreach (var messageId in messageIds)
             {
                 if (string.IsNullOrWhiteSpace(messageId))
@@ -267,21 +307,41 @@ public sealed class MailboxService
                     continue;
                 }
 
-                _known!.Add(messageId);
+                if (_known!.Add(messageId))
+                {
+                    addedKnown.Add(messageId);
+                }
+
                 if (_read!.Add(messageId))
                 {
+                    addedRead.Add(messageId);
                     count++;
                 }
             }
 
             if (count == 0)
             {
+                foreach (var messageId in addedKnown)
+                {
+                    _known!.Remove(messageId);
+                }
+
                 return Result<int>.Success(0);
             }
 
             var saved = SaveState();
             if (saved.TryGetError(out var error))
             {
+                foreach (var messageId in addedRead)
+                {
+                    _read!.Remove(messageId);
+                }
+
+                foreach (var messageId in addedKnown)
+                {
+                    _known!.Remove(messageId);
+                }
+
                 return Result<int>.Failure(error);
             }
 
@@ -296,9 +356,14 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
-            _known!.Add(messageId);
+            var knownAdded = _known!.Add(messageId);
             if (!_deleted!.Add(messageId))
             {
+                if (knownAdded)
+                {
+                    _known.Remove(messageId);
+                }
+
                 return Result<bool>.Success(false);
             }
 
@@ -306,6 +371,11 @@ public sealed class MailboxService
             if (saved.TryGetError(out var error))
             {
                 _deleted.Remove(messageId);
+                if (knownAdded)
+                {
+                    _known.Remove(messageId);
+                }
+
                 return Result<bool>.Failure(error);
             }
 
@@ -344,13 +414,15 @@ public sealed class MailboxService
         }
 
         var loaded = _stateStore.Load();
-        if (loaded.TryGetValue(out var state))
+        if (loaded.TryGetValue(out var state) && state.HasValidLists())
         {
             _state = state;
         }
         else
         {
-            _stateWarning = string.Concat("The previous state could not be read: ", loaded.Error.Message);
+            _stateWarning = string.Concat(
+                "The previous state could not be read: ",
+                loaded.TryGetError(out var loadError) ? loadError.Message : "The state file could not be parsed.");
             _state = new MailState();
         }
         _known = new HashSet<string>(_state.KnownIds, StringComparer.Ordinal);
@@ -366,13 +438,36 @@ public sealed class MailboxService
         return _stateStore.Save(_state);
     }
 
+    private static int CompareMessages(MailMessageSummary left, MailMessageSummary right)
+    {
+        var date = Nullable.Compare(right.Date, left.Date);
+        if (date != 0)
+        {
+            return date;
+        }
+
+        var source = StringComparer.Ordinal.Compare(left.SourceName, right.SourceName);
+        if (source != 0)
+        {
+            return source;
+        }
+
+        var path = StringComparer.Ordinal.Compare(left.SourcePath, right.SourcePath);
+        if (path != 0)
+        {
+            return path;
+        }
+
+        return left.Index.CompareTo(right.Index);
+    }
+
     private static string NextIdentity(
         string sourcePath,
         ParsedMessage parsed,
         Dictionary<string, int> occurrences)
     {
-        var occurrence = occurrences.GetValueOrDefault(parsed.CanonicalKey);
-        occurrences[parsed.CanonicalKey] = occurrence + 1;
+        var occurrence = occurrences.GetValueOrDefault(parsed.MessageId);
+        occurrences[parsed.MessageId] = occurrence + 1;
         return occurrence == 0
             ? parsed.MessageId
             : MessageIdentity.Compute(sourcePath, parsed.CanonicalKey, occurrence);

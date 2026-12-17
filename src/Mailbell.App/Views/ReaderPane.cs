@@ -65,6 +65,13 @@ internal sealed class ReaderPane : UserControl
         _content.Children.Add(header);
         _content.Children.Add(_body);
 
+        var frame = new Border
+        {
+            MaxWidth = 960,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = _content,
+        };
+
         _placeholder = new TextBlock
         {
             Text = "Select a message to read it.",
@@ -74,10 +81,12 @@ internal sealed class ReaderPane : UserControl
         };
 
         var root = new Grid();
-        root.Children.Add(_content);
+        root.Children.Add(frame);
         root.Children.Add(_placeholder);
         Content = root;
     }
+
+    internal double ContentMaxWidth => _content.Parent is Border border ? border.MaxWidth : 0;
 
     internal bool HasReader => _content.IsVisible;
 

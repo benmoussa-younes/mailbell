@@ -15,3 +15,9 @@ CPU exhaustion, path escape through a symbolic link or crafted source, HTML or
 attachment execution, state file permission or link attacks, and notification
 content injection. Out of scope: an attacker who already controls the user's
 account or can write the user's mbox files.
+
+## Bounds
+
+The scanner streams raw mbox messages and keeps at most 5,000 newest summaries.
+Duplicate-identity tracking retains one message id per parsed message inside the
+32 MiB per-source envelope; notification text is single-line and capped.

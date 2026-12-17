@@ -91,17 +91,17 @@ internal sealed class CliRunner
             return 1;
         }
 
-        output.WriteLine(string.Concat("Id: ", message.Id));
-        output.WriteLine(string.Concat("Source: ", summary.SourceName));
-        output.WriteLine(string.Concat("From: ", message.From));
-        output.WriteLine(string.Concat("To: ", message.To));
-        output.WriteLine(string.Concat("Date: ", message.DateText));
-        output.WriteLine(string.Concat("Subject: ", message.Subject));
+        output.WriteLine(string.Concat("Id: ", Clean(message.Id)));
+        output.WriteLine(string.Concat("Source: ", Clean(summary.SourceName)));
+        output.WriteLine(string.Concat("From: ", Clean(message.From)));
+        output.WriteLine(string.Concat("To: ", Clean(message.To)));
+        output.WriteLine(string.Concat("Date: ", Clean(message.DateText)));
+        output.WriteLine(string.Concat("Subject: ", Clean(message.Subject)));
         output.WriteLine(string.Concat(
             "Attachments: ",
-            message.Attachments.Count == 0 ? "none" : string.Join(", ", message.Attachments)));
+            message.Attachments.Count == 0 ? "none" : Clean(string.Join(", ", message.Attachments))));
         output.WriteLine();
-        output.WriteLine(message.Body);
+        output.WriteLine(CleanBody(message.Body));
         return 0;
     }
 
@@ -125,8 +125,31 @@ internal sealed class CliRunner
         return result;
     }
 
-    private static string Clean(string value) =>
-        value.Replace('\t', ' ')
-            .Replace('\r', ' ')
-            .Replace('\n', ' ');
+    private static string Clean(string value)
+    {
+        var buffer = value.ToCharArray();
+        for (var index = 0; index < buffer.Length; index++)
+        {
+            if (char.IsControl(buffer[index]))
+            {
+                buffer[index] = ' ';
+            }
+        }
+
+        return new string(buffer);
+    }
+
+    private static string CleanBody(string value)
+    {
+        var buffer = value.ToCharArray();
+        for (var index = 0; index < buffer.Length; index++)
+        {
+            if (buffer[index] != '\n' && char.IsControl(buffer[index]))
+            {
+                buffer[index] = ' ';
+            }
+        }
+
+        return new string(buffer);
+    }
 }

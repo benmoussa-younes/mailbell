@@ -16,7 +16,7 @@ internal sealed class DesktopNotifier : INotifier
     private const string Signature = "susssasa{sv}i";
 
     private readonly string _service;
-    private readonly IApplicationLogger? _logger;
+    private IApplicationLogger? _logger;
     private readonly object _sync = new();
     private Task<bool> _tail = Task.FromResult(true);
     private DBusConnection? _connection;
@@ -25,6 +25,12 @@ internal sealed class DesktopNotifier : INotifier
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
         _service = service;
+        _logger = logger;
+    }
+
+    internal void AttachLogger(IApplicationLogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
     }
 

@@ -34,7 +34,12 @@ public sealed class CompositionRoot
             host.Paths.StateFile("state.json"),
             new LinuxAtomicFileWriterFactory(),
             platformFiles);
-        Notifier = notifier ?? new DesktopNotifier(logger: host.Logger);
+        if (host.Notifier is DesktopSystemNotifier desktopNotifier)
+        {
+            desktopNotifier.AttachLogger(host.Logger);
+        }
+
+        Notifier = notifier ?? new HostNotifier(host.Notifier);
         Service = new MailboxService(FileSystem, StateStore);
         HomeDirectory = homeDirectory;
         UserName = userName;

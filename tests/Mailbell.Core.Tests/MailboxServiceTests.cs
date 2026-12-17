@@ -429,6 +429,92 @@ public sealed class MailboxServiceTests
     }
 
     [Fact]
+    public void A_mark_read_save_failure_keeps_the_message_unread()
+    {
+        var (service, files, store) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        store.FailSave = true;
+
+        var marked = service.MarkRead(snapshot.Messages[0].Id, true);
+
+        Assert.False(marked.IsSuccess);
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.False(nextScan.Messages[0].IsRead);
+        Assert.Equal(1, nextScan.Sources[0].UnreadCount);
+    }
+
+    [Fact]
+    public void A_mark_all_read_save_failure_keeps_the_messages_unread()
+    {
+        var (service, files, store) = Create();
+        files.SetFile(
+            SourcePath,
+            string.Concat(
+                Samples.Message("root@example.test", "first", "body one"),
+                "\n",
+                Samples.Message("root@example.test", "second", "body two")));
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        store.FailSave = true;
+
+        var marked = service.MarkAllRead(snapshot.Messages.Select(static message => message.Id));
+
+        Assert.False(marked.IsSuccess);
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        Assert.All(nextScan.Messages, message => Assert.False(message.IsRead));
+    }
+
+    [Fact]
+    public void A_scan_save_failure_rolls_back_and_does_not_repeat_notifications()
+    {
+        var (service, files, store) = Create();
+        var first = Samples.Message("root@example.test", "first", "body one");
+        files.SetFile(SourcePath, first);
+        store.FailSave = true;
+
+        var failedBaseline = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(failedBaseline.TryGetValue(out var failedScan));
+        Assert.Contains(failedScan.Errors, error => error.Path == "state");
+        Assert.Empty(failedScan.NewMessages);
+
+        store.FailSave = false;
+        service.Scan([new MailboxSource("System mail", SourcePath)]);
+        var second = Samples.Message("root@example.test", "second", "body two");
+        files.SetFile(SourcePath, string.Concat(first, "\n", second));
+        store.FailSave = true;
+
+        var failed = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(failed.TryGetValue(out var failedSecond));
+        Assert.Contains(failedSecond.Errors, error => error.Path == "state");
+        Assert.Empty(failedSecond.NewMessages);
+
+        store.FailSave = false;
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(next.TryGetValue(out var nextScan));
+        var newMessage = Assert.Single(nextScan.NewMessages);
+        Assert.Equal("second", newMessage.Subject);
+    }
+
+    [Fact]
+    public void Malformed_state_lists_are_reported_and_ignored()
+    {
+        var files = new FakeMailboxFileSystem();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        var store = new MemoryStateStore { CorruptContent = "{\"initialized\":true,\"knownIds\":null,\"readIds\":[],\"deletedIds\":[]}" };
+        var service = new MailboxService(files, store);
+
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+
+        Assert.True(scan.TryGetValue(out var snapshot));
+        Assert.Contains(snapshot.Errors, error => error.Path == "state");
+        Assert.Single(snapshot.Messages);
+    }
+
+    [Fact]
     public void Discover_sources_uses_extra_sources_and_home()
     {
         var (service, files, _) = Create();

@@ -6,6 +6,7 @@ using Core.Execution;
 using Core.Notifications;
 using Core.Platform;
 using Core.Platform.Linux;
+using Mailbell.App.Notifications;
 
 namespace Mailbell.App.Adapters;
 
@@ -29,10 +30,10 @@ public sealed class MailbellHostServices : ICoreHostServices
     public ISingleInstance CreateSingleInstance(string socketPath)
     {
         var runtimeDirectory = Path.GetDirectoryName(socketPath) ?? socketPath;
-        return new SingleInstanceLock(Path.Combine(runtimeDirectory, "benmoussa", "mailbell.socket"));
+        return new SingleInstanceLock(Program.SingleInstanceSocketPath(runtimeDirectory));
     }
 
-    public ISystemNotifier CreateNotifier(string application) => _inner.CreateNotifier(application);
+    public ISystemNotifier CreateNotifier(string application) => new DesktopSystemNotifier();
 
     public void PrepareStateDirectory(string path) => _inner.PrepareStateDirectory(path);
 }
