@@ -4,14 +4,8 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceInclude Source="avares://Core.UI/Themes/Tokens.axaml" />
-                <ResourceInclude Source="avares://Core.UI/Themes/Icons.axaml" />
-                <ResourceInclude Source="avares://Core.UI/Themes/Accents.axaml" />
-                <ResourceInclude Source="avares://mailbell/Themes/VerdantSignal.axaml" />
+                <ResourceInclude Source="avares://mailbell/Themes/Icons.axaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>
-    <Application.Styles>
-        <StyleInclude Source="avares://Core.UI/Themes/Controls.axaml" />
-    </Application.Styles>
 </Application>
