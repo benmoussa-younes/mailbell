@@ -197,6 +197,58 @@ public sealed class ViewTests
     }
 
     [Fact]
+    public async Task Empty_states_distinguish_no_mail_filter_miss_and_empty_source()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var sources = new[]
+            {
+                new MailSourceItem(null, "All mail", "0 messages", 0, 0, true, false, null),
+            };
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                null,
+                null,
+                string.Empty,
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No local mail", view.MessageEmpty.Heading);
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                null,
+                null,
+                "missing",
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No matching messages", view.MessageEmpty.Heading);
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                sources,
+                [],
+                "/var/mail/test",
+                null,
+                string.Empty,
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+            Assert.Equal("No messages in this source", view.MessageEmpty.Heading);
+        });
+    }
+
+    [Fact]
     public async Task The_narrow_layout_hides_the_sidebar_and_shows_the_compact_source()
     {
         await HeadlessTestSession.RunAsync(() =>

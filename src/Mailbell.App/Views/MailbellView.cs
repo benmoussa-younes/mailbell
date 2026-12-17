@@ -62,6 +62,14 @@ internal sealed class MailbellView : UserControl, IMailboxView
             Margin = new Thickness(8, 8, 8, 0),
         };
         AutomationProperties.SetName(_search, "Search mail");
+        _search.KeyDown += (_, args) =>
+        {
+            if (args.Key == Avalonia.Input.Key.Escape && _search.Text is { Length: > 0 })
+            {
+                _search.Text = string.Empty;
+                args.Handled = true;
+            }
+        };
         _search.PropertyChanged += (_, args) =>
         {
             if (args.Property == TextBox.TextProperty && !_suspend)
@@ -171,7 +179,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
         sidebarContent.Children.Add(_sourceList);
         _sidebar = new Border
         {
-            Width = 220,
+            Width = 240,
             BorderThickness = new Thickness(0, 0, 1, 0),
             Child = sidebarContent,
         };
@@ -252,7 +260,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
         AutomationProperties.SetName(_splitter, "Resize message list");
 
         _contentGrid = new Grid();
-        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(220)));
+        _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(240)));
         _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(360)) { MinWidth = 220 });
         _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(5)));
         _contentGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)) { MinWidth = 280 });
@@ -405,12 +413,27 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
             if (snapshot.Messages.Count == 0)
             {
-                _messageEmpty.Configure(
-                    "No local mail",
-                    snapshot.Sources.Count <= 1
-                        ? "Mailbell looked for /var/mail, ~/Mail, ~/mail, ~/mbox and ~/Mailbox. Use --source <path> to add an mbox file."
-                        : "No message matches the current source and search filter.",
-                    string.Empty);
+                if (!string.IsNullOrWhiteSpace(snapshot.SearchText))
+                {
+                    _messageEmpty.Configure(
+                        "No matching messages",
+                        "No message matches the current source and search filter.",
+                        string.Empty);
+                }
+                else if (snapshot.SelectedSourcePath is not null)
+                {
+                    _messageEmpty.Configure(
+                        "No messages in this source",
+                        "No message matches the current source and filter.",
+                        string.Empty);
+                }
+                else
+                {
+                    _messageEmpty.Configure(
+                        "No local mail",
+                        "Mailbell looked for /var/mail, ~/Mail, ~/mail, ~/mbox and ~/Mailbox. Use --source <path> to add an mbox file.",
+                        string.Empty);
+                }
             }
 
             _messageEmpty.IsVisible = snapshot.Messages.Count == 0;
@@ -475,7 +498,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
         var compact = width < CompactWidth;
         _sidebar.IsVisible = !compact;
         _compactSource.IsVisible = compact;
-        _contentGrid.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 220);
+        _contentGrid.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 240);
     }
 
     private void PopulateSources(string? selectedPath)

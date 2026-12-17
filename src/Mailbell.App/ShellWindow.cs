@@ -37,7 +37,7 @@ internal sealed class ShellWindow : IAsyncDisposable
         Window.Title = "Mailbell";
         Window.Width = 1_180;
         Window.Height = 760;
-        Window.MinWidth = 900;
+        Window.MinWidth = 720;
         Window.MinHeight = 600;
         Window.CloseBehavior = CloseBehavior.Quit;
 

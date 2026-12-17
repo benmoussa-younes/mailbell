@@ -59,6 +59,8 @@ internal sealed class ReaderPane : UserControl
         {
             RowDefinitions = new RowDefinitions("Auto,*"),
             Margin = new Thickness(24),
+            MaxWidth = 960,
+            HorizontalAlignment = HorizontalAlignment.Center,
             IsVisible = false,
         };
         Grid.SetRow(_body, 1);
