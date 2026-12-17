@@ -45,6 +45,11 @@ internal sealed class CliRunner
 
         foreach (var message in snapshot.Messages)
         {
+            if (message.IsDeleted)
+            {
+                continue;
+            }
+
             var date = message.Date is { } value
                 ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
                 : "unknown";
@@ -72,7 +77,7 @@ internal sealed class CliRunner
         }
 
         var summary = snapshot.Messages.FirstOrDefault(
-            message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
+            message => !message.IsDeleted && string.Equals(message.Id, messageId, StringComparison.Ordinal));
         if (summary is null)
         {
             error.WriteLine("mailbell: the message id was not found.");

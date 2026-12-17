@@ -3,6 +3,7 @@
 
 using Mailbell.App.Cli;
 using Mailbell.App.Tests.Fakes;
+using Mailbell.Core.Model;
 using Mailbell.Core.Services;
 
 namespace Mailbell.App.Tests;
@@ -91,6 +92,29 @@ public sealed class CliTests
 
         Assert.Equal(1, code);
         Assert.Contains("not found", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void List_hides_deleted_messages_and_show_refuses_them()
+    {
+        var files = new FakeMailboxFileSystem();
+        files.SetFile(SourcePath, Sample("first", "body one"));
+        var service = new MailboxService(files, new MemoryStateStore());
+        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        var id = snapshot.Messages[0].Id;
+        Assert.True(service.Delete(id).IsSuccess);
+        var runner = new CliRunner(service, "/home/test", "test", []);
+
+        using var listOutput = new StringWriter();
+        using var listError = new StringWriter();
+        Assert.Equal(0, runner.RunList(listOutput, listError));
+        Assert.Equal(string.Empty, listOutput.ToString());
+
+        using var showOutput = new StringWriter();
+        using var showError = new StringWriter();
+        Assert.Equal(1, runner.RunShow(id, showOutput, showError));
+        Assert.Contains("not found", showError.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
