@@ -182,6 +182,7 @@ public sealed class MailboxService
             _state.KnownIds = [.. _known];
             _state.ReadIds = [.. _read];
             _state.DeletedIds = [.. _deleted];
+            newMessages.Clear();
             errors.Add(new MailboxSourceError("state", saveError.Message));
         }
 
@@ -465,8 +466,8 @@ public sealed class MailboxService
         ParsedMessage parsed,
         Dictionary<string, int> occurrences)
     {
-        var occurrence = occurrences.GetValueOrDefault(parsed.CanonicalKey);
-        occurrences[parsed.CanonicalKey] = occurrence + 1;
+        var occurrence = occurrences.GetValueOrDefault(parsed.MessageId);
+        occurrences[parsed.MessageId] = occurrence + 1;
         return occurrence == 0
             ? parsed.MessageId
             : MessageIdentity.Compute(sourcePath, parsed.CanonicalKey, occurrence);

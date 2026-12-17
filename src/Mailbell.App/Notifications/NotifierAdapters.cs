@@ -16,6 +16,8 @@ internal sealed class DesktopSystemNotifier : ISystemNotifier
         _inner = new DesktopNotifier(logger: logger);
     }
 
+    internal void AttachLogger(IApplicationLogger logger) => _inner.AttachLogger(logger);
+
     public ValueTask NotifyAsync(string title, string body, CancellationToken cancellationToken = default) =>
         new(_inner.NotifyAsync(title, body, cancellationToken));
 }

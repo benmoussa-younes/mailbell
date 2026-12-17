@@ -59,13 +59,18 @@ internal sealed class ReaderPane : UserControl
         {
             RowDefinitions = new RowDefinitions("Auto,*"),
             Margin = new Thickness(24),
-            MaxWidth = 960,
-            HorizontalAlignment = HorizontalAlignment.Center,
             IsVisible = false,
         };
         Grid.SetRow(_body, 1);
         _content.Children.Add(header);
         _content.Children.Add(_body);
+
+        var frame = new Border
+        {
+            MaxWidth = 960,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = _content,
+        };
 
         _placeholder = new TextBlock
         {
@@ -76,10 +81,12 @@ internal sealed class ReaderPane : UserControl
         };
 
         var root = new Grid();
-        root.Children.Add(_content);
+        root.Children.Add(frame);
         root.Children.Add(_placeholder);
         Content = root;
     }
+
+    internal double ContentMaxWidth => _content.Parent is Border border ? border.MaxWidth : 0;
 
     internal bool HasReader => _content.IsVisible;
 

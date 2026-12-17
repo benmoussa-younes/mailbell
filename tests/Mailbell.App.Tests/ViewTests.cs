@@ -4,6 +4,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -193,6 +194,49 @@ public sealed class ViewTests
 
             Assert.False(view.IsErrorVisible);
             Assert.Equal(string.Empty, view.ErrorText);
+        });
+    }
+
+    [Fact]
+    public async Task The_reader_constrains_the_reading_measure()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            Assert.Equal(960, view.Reader.ContentMaxWidth);
+        });
+    }
+
+    [Fact]
+    public async Task The_sidebar_uses_the_wider_source_column()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            Assert.Equal(240, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+        });
+    }
+
+    [Fact]
+    public async Task Escape_clears_the_search_box()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? search = null;
+            view.SearchChanged += text => search = text;
+            view.ShowSnapshot(Snapshot(searchText: "audit"));
+
+            view.SearchBox.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Escape,
+            });
+
+            Assert.Equal(string.Empty, view.SearchBox.Text);
+            Assert.Equal(string.Empty, search);
         });
     }
 

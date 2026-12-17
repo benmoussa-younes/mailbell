@@ -469,21 +469,34 @@ public sealed class MailboxServiceTests
     }
 
     [Fact]
-    public void A_scan_save_failure_does_not_keep_in_memory_state()
+    public void A_scan_save_failure_rolls_back_and_does_not_repeat_notifications()
     {
         var (service, files, store) = Create();
-        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
-        var scan = service.Scan([new MailboxSource("System mail", SourcePath)]);
-        Assert.True(scan.TryGetValue(out var snapshot));
+        var first = Samples.Message("root@example.test", "first", "body one");
+        files.SetFile(SourcePath, first);
         store.FailSave = true;
 
-        var failed = service.MarkRead(snapshot.Messages[0].Id, true);
-        Assert.False(failed.IsSuccess);
-        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        var failedBaseline = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(failedBaseline.TryGetValue(out var failedScan));
+        Assert.Contains(failedScan.Errors, error => error.Path == "state");
+        Assert.Empty(failedScan.NewMessages);
 
+        store.FailSave = false;
+        service.Scan([new MailboxSource("System mail", SourcePath)]);
+        var second = Samples.Message("root@example.test", "second", "body two");
+        files.SetFile(SourcePath, string.Concat(first, "\n", second));
+        store.FailSave = true;
+
+        var failed = service.Scan([new MailboxSource("System mail", SourcePath)]);
+        Assert.True(failed.TryGetValue(out var failedSecond));
+        Assert.Contains(failedSecond.Errors, error => error.Path == "state");
+        Assert.Empty(failedSecond.NewMessages);
+
+        store.FailSave = false;
+        var next = service.Scan([new MailboxSource("System mail", SourcePath)]);
         Assert.True(next.TryGetValue(out var nextScan));
-        Assert.False(nextScan.Messages[0].IsRead);
-        Assert.Equal(1, nextScan.Sources[0].UnreadCount);
+        var newMessage = Assert.Single(nextScan.NewMessages);
+        Assert.Equal("second", newMessage.Subject);
     }
 
     [Fact]

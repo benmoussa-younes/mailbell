@@ -93,19 +93,50 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     protected override ValueTask OnInitializeAsync(CancellationToken cancellationToken) =>
         new(RefreshCoreAsync(notify: true, wait: true, cancellationToken));
 
-    public async Task RefreshAsync() =>
-        await RefreshCoreAsync(notify: true, wait: true, _lifetime.Token).ConfigureAwait(true);
-
-    public async Task PollAsync() =>
-        await RefreshCoreAsync(notify: true, wait: false, _lifetime.Token).ConfigureAwait(true);
-
-    protected override async ValueTask OnDisposeAsync()
+    public async Task RefreshAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await RefreshCoreAsync(notify: true, wait: true, _lifetime.Token).ConfigureAwait(true);
+    }
+
+    public async Task PollAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await RefreshCoreAsync(notify: true, wait: false, _lifetime.Token).ConfigureAwait(true);
+    }
+
+    public void Stop()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
         _disposed = true;
         _detach();
         _lifetime.Cancel();
-        await _operationGate.WaitAsync().ConfigureAwait(true);
-        _operationGate.Release();
+    }
+
+    protected override async ValueTask OnDisposeAsync()
+    {
+        Stop();
+        try
+        {
+            await _operationGate.WaitAsync().ConfigureAwait(true);
+            _operationGate.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         _operationGate.Dispose();
         _lifetime.Dispose();
     }
@@ -168,8 +199,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
@@ -191,6 +222,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task SelectSourceAsync(string? path)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _selectedSourcePath = path;
         Publish();
         await Task.CompletedTask.ConfigureAwait(true);
@@ -198,6 +234,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task SelectMessageAsync(string? messageId)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (messageId is null)
         {
             _selectedMessageId = null;
@@ -242,13 +283,18 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
     public async Task MarkReadAsync(string messageId)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
@@ -264,13 +310,18 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
     public async Task DeleteAsync(string messageId)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
@@ -300,13 +351,18 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
     public async Task RestoreAsync(string messageId)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
@@ -330,13 +386,18 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
     public async Task ToggleShowDeletedAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         try
         {
@@ -388,6 +449,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task MarkUnreadAsync(string messageId)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
@@ -403,13 +469,18 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
     public async Task MarkAllReadAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
@@ -448,8 +519,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
         finally
         {
-            SetBusy(false);
             _operationGate.Release();
+            SetBusy(false);
         }
     }
 
@@ -489,6 +560,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public void SearchChanged(string search)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _search = search ?? string.Empty;
         ReconcileSelectionForVisibility();
         Publish();
@@ -503,9 +579,10 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
         var newest = newMessages[0];
         var plural = newMessages.Count == 1 ? string.Empty : "s";
+        var subject = NotificationSubject(newest.Subject);
         var body = string.Create(
             CultureInfo.InvariantCulture,
-            $"{newMessages.Count} new local message{plural}: {newest.Subject}");
+            $"{newMessages.Count} new local message{plural}: {subject}");
         try
         {
             await _notifier.NotifyAsync("Mailbell", body, cancellationToken).ConfigureAwait(true);
@@ -516,8 +593,29 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
     }
 
+    private static string NotificationSubject(string subject)
+    {
+        var builder = new System.Text.StringBuilder(Math.Min(subject.Length, 120));
+        foreach (var character in subject)
+        {
+            if (builder.Length >= 120)
+            {
+                break;
+            }
+
+            builder.Append(char.IsControl(character) ? ' ' : character);
+        }
+
+        return builder.ToString().Trim();
+    }
+
     private void Publish()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (_scan is null)
         {
             View.ShowSnapshot(new MailboxViewSnapshot(

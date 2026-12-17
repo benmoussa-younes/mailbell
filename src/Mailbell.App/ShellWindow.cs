@@ -107,6 +107,7 @@ internal sealed class ShellWindow : IAsyncDisposable
             return;
         }
 
+        _presenter.Stop();
         _lifetime.Cancel();
         try
         {

@@ -474,6 +474,43 @@ public sealed class MailboxPresenterTests
         Assert.NotNull(view.LastSnapshot);
     }
 
+    [Fact]
+    public async Task Disposing_the_presenter_stops_view_events_and_operations()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var snapshots = view.Snapshots.Count;
+
+        presenter.Stop();
+        view.RaiseRefresh();
+        view.RaiseSearchChanged("anything");
+        await presenter.DisposeAsync();
+        await presenter.RefreshAsync();
+        await Task.Delay(20);
+
+        Assert.Equal(snapshots, view.Snapshots.Count);
+    }
+
+    [Fact]
+    public async Task Notification_body_sanitizes_untrusted_subject()
+    {
+        var (presenter, _, files, notifier, _) = Create();
+        var content = Samples.Message("root@example.test", "line\nnext", "body");
+        files.SetFile(SourcePath, content);
+        await presenter.InitializeAsync();
+        var first = notifier.Notifications.Count;
+
+        var second = Samples.Message("root@example.test", "second\nsubject", "body");
+        files.SetFile(SourcePath, string.Concat(content, "\n", second));
+        await presenter.RefreshAsync();
+
+        Assert.Equal(first + 1, notifier.Notifications.Count);
+        var notification = notifier.Notifications[^1];
+        Assert.DoesNotContain("\n", notification.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\r", notification.Body, StringComparison.Ordinal);
+    }
+
     private static (MailboxPresenter Presenter, FakeMailboxView View, FakeMailboxFileSystem Files, FakeNotifier Notifier, MemoryStateStore Store) Create()
     {
         var files = new FakeMailboxFileSystem();

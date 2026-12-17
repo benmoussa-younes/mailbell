@@ -67,6 +67,32 @@ public sealed class ApplicationTests
         var path = Program.SingleInstanceSocketPath(runtime);
 
         Assert.Equal(Path.Combine(runtime, "benmoussa", "mailbell.socket"), path);
+        var services = new Mailbell.App.Adapters.MailbellHostServices();
+        var instance = Assert.IsType<global::Core.Platform.Linux.SingleInstanceLock>(
+            services.CreateSingleInstance(Path.Combine(runtime, "benmoussa-mailbell.socket")));
+        Assert.Equal(path, instance.SocketPath);
+    }
+
+    [Fact]
+    public async Task The_host_notifier_forwards_to_the_system_notifier()
+    {
+        var inner = new FakeSystemNotifier();
+        var notifier = new Mailbell.App.Notifications.HostNotifier(inner);
+
+        await notifier.NotifyAsync("Mailbell", "body");
+
+        Assert.Equal(("Mailbell", "body"), Assert.Single(inner.Notifications));
+    }
+
+    private sealed class FakeSystemNotifier : global::Core.Notifications.ISystemNotifier
+    {
+        internal List<(string Title, string Body)> Notifications { get; } = [];
+
+        public ValueTask NotifyAsync(string title, string body, CancellationToken cancellationToken = default)
+        {
+            Notifications.Add((title, body));
+            return ValueTask.CompletedTask;
+        }
     }
 
     [Fact]
