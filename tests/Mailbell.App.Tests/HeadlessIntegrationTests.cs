@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Mailbell.App.Tests.Fakes;
 using Mailbell.App.Views;
@@ -101,6 +103,123 @@ public sealed class HeadlessIntegrationTests
             await presenter.DisposeAsync();
         });
     }
+
+    [Fact]
+    public async Task The_glyph_toolbar_drives_read_unread_hide_show_and_restore_end_to_end()
+    {
+        await HeadlessTestSession.RunAsync(async () =>
+        {
+            var files = new FakeMailboxFileSystem();
+            files.SetFile("/home/test/mbox", Sample("root message", "root body"));
+            var service = new MailboxService(files, new MemoryStateStore());
+            var view = new MailbellView();
+            var presenter = new MailboxPresenter(view, service, "/home/test", "test");
+            await presenter.InitializeAsync();
+            var row = Assert.Single(view.MessageRows);
+            Assert.True(row.IsUnread);
+
+            view.MessageList.SelectedIndex = 0;
+            await PumpUntilAsync(() => view.Reader.HasReader);
+            Assert.False(view.MessageRows[0].IsUnread);
+            Assert.True(view.MarkUnreadButton.IsEnabled);
+            Assert.False(view.MarkReadButton.IsEnabled);
+
+            Click(view.MarkUnreadButton);
+            await PumpUntilAsync(() => view.MessageRows[0].IsUnread);
+            Assert.True(view.MarkReadButton.IsEnabled);
+
+            Click(view.MarkReadButton);
+            await PumpUntilAsync(() => !view.MessageRows[0].IsUnread);
+
+            Click(view.DeleteButton);
+            await PumpUntilAsync(() => view.MessageRows.Count == 0);
+            Assert.False(view.Reader.HasReader);
+            Assert.Equal("0 unread \u00b7 0 total", view.UnreadText);
+
+            Click(view.ShowDeletedButton);
+            await PumpUntilAsync(() => view.MessageRows.Count == 1);
+            Assert.True(view.MessageRows[0].IsDeleted);
+            Assert.True(view.ShowDeletedButton.IsChecked);
+
+            view.MessageList.SelectedIndex = 0;
+            await PumpUntilAsync(() => view.Reader.HasReader);
+            Assert.True(view.RestoreButton.IsEnabled);
+
+            Click(view.RestoreButton);
+            await PumpUntilAsync(() => !view.MessageRows[0].IsDeleted);
+            Assert.Equal("0 unread \u00b7 1 total", view.UnreadText);
+
+            Click(view.ShowDeletedButton);
+            await PumpUntilAsync(() => view.ShowDeletedButton.IsChecked == false);
+            Assert.Single(view.MessageRows);
+            await presenter.DisposeAsync();
+        });
+    }
+
+    [Fact]
+    public async Task A_hidden_message_survives_a_new_presenter_on_the_same_state()
+    {
+        await HeadlessTestSession.RunAsync(async () =>
+        {
+            var files = new FakeMailboxFileSystem();
+            files.SetFile("/home/test/mbox", Sample("root message", "root body"));
+            var store = new MemoryStateStore();
+            var firstView = new MailbellView();
+            var first = new MailboxPresenter(firstView, new MailboxService(files, store), "/home/test", "test");
+            await first.InitializeAsync();
+            firstView.MessageList.SelectedIndex = 0;
+            await PumpUntilAsync(() => firstView.Reader.HasReader);
+            Click(firstView.DeleteButton);
+            await PumpUntilAsync(() => firstView.MessageRows.Count == 0);
+            await first.DisposeAsync();
+
+            var secondView = new MailbellView();
+            var second = new MailboxPresenter(secondView, new MailboxService(files, store), "/home/test", "test");
+            await second.InitializeAsync();
+
+            Assert.Empty(secondView.MessageRows);
+            Assert.Equal("0 unread \u00b7 0 total", secondView.UnreadText);
+            Click(secondView.ShowDeletedButton);
+            await PumpUntilAsync(() => secondView.MessageRows.Count == 1);
+            Assert.True(secondView.MessageRows[0].IsDeleted);
+            await second.DisposeAsync();
+        });
+    }
+
+    [Fact]
+    public async Task Mark_all_read_from_the_toolbar_reads_only_the_visible_messages()
+    {
+        await HeadlessTestSession.RunAsync(async () =>
+        {
+            var files = new FakeMailboxFileSystem();
+            files.SetFile(
+                "/home/test/mbox",
+                string.Concat(
+                    Sample("first message", "one"),
+                    "\n",
+                    Sample("second message", "two")));
+            var view = new MailbellView();
+            var presenter = new MailboxPresenter(
+                view,
+                new MailboxService(files, new MemoryStateStore()),
+                "/home/test",
+                "test");
+            await presenter.InitializeAsync();
+            view.MessageList.SelectedIndex = 0;
+            await PumpUntilAsync(() => view.Reader.HasReader);
+            Click(view.DeleteButton);
+            await PumpUntilAsync(() => view.MessageRows.Count == 1);
+
+            Click(view.MarkAllButton);
+            await PumpUntilAsync(() => view.UnreadText.StartsWith("0 unread", StringComparison.Ordinal));
+
+            Assert.Equal("0 unread \u00b7 1 total", view.UnreadText);
+            Assert.True(view.MessageRows[0].Item.IsRead);
+            await presenter.DisposeAsync();
+        });
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static async Task PumpUntilAsync(Func<bool> condition)
     {
