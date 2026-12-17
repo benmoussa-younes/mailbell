@@ -25,7 +25,8 @@ trap 'rm -rf "$stage"' EXIT
 pkg="$stage/pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/lib/mailbell" "$pkg/usr/bin" \
     "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/scalable/apps" \
-    "$pkg/usr/share/doc/mailbell" "$pkg/usr/share/man/man1"
+    "$pkg/usr/share/doc/mailbell" "$pkg/usr/share/man/man1" \
+    "$pkg/usr/share/lintian/overrides"
 
 dotnet publish "$repo/src/Mailbell.App/Mailbell.App.csproj" \
     -c Release -r linux-x64 -p:DebugType=none -o "$pkg/usr/lib/mailbell"
@@ -44,6 +45,7 @@ cp "$repo/NOTICE" "$repo/THIRD-PARTY" "$pkg/usr/share/doc/mailbell/"
 cp "$repo/SECURITY.md" "$pkg/usr/share/doc/mailbell/"
 cp "$repo/LICENSES/GPL-3.0-or-later.txt" "$repo/LICENSES/LGPL-3.0-or-later.txt" "$repo/LICENSES/CC-BY-SA-4.0.txt" "$pkg/usr/share/doc/mailbell/"
 cp "$repo/packaging/debian/copyright" "$pkg/usr/share/doc/mailbell/copyright"
+cp "$repo/packaging/debian/mailbell.lintian-overrides" "$pkg/usr/share/lintian/overrides/mailbell"
 gzip -9 -n -c "$repo/packaging/debian/mailbell.1" > "$pkg/usr/share/man/man1/mailbell.1.gz"
 gzip -9 -n -c "$repo/packaging/debian/changelog" > "$pkg/usr/share/doc/mailbell/changelog.Debian.gz"
 
