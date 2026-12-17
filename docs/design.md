@@ -38,7 +38,7 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 
 ```
 +--------------------------------------------------------------+
-|  Mailbell        [search...........]  [Refresh] [Mark all]   |  header bar
+|  Mailbell        [search.....]  [⟳] │ [✓ ✓̶] │ [🗑 ↺] │ [✓✓ 👁] |  header bar
 |  3 unread · last scan 12:04                                  |
 +-----------+--------------------------------+-----------------+
 | Sources   | Messages                       | Reading pane    |
@@ -54,8 +54,12 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 +-----------+--------------------------------+-----------------+
 ```
 
-- Header bar: product title and summary on the left, search field and action
-  buttons on the right; uses Core.UI `CoreWindow` chrome.
+- Header bar: product title and summary on the left, search field, progress
+  slot and a grouped glyph toolbar on the right; uses Core.UI `CoreWindow`
+  chrome. The toolbar has four groups separated by `Border.toolSeparator`:
+  refresh; mark read and mark unread; hide and restore; mark all read and the
+  show-hidden toggle. Each button uses `Button.tool` with a `Path.icon` glyph,
+  a tooltip and an accessible name; enabled state follows the selected message.
 - Sidebar (220 px): "Sources" heading, list rows with name, detail
   (`N messages`), unread badge and a warning glyph with tooltip when a source is
   unreadable. Below 1000 px of content width the sidebar is replaced by a
@@ -82,7 +86,8 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 | `MailbellView` | Passive Avalonia view, builds layout, renders snapshots, raises events |
 | `SidebarRow` | Source row: name, counts, warning glyph |
 | `MessageRow` | Message row: unread dot, sender, date, subject, preview |
-| `ReaderPane` | Header, body text box, attachment list, mark-unread button |
+| `ReaderPane` | Header, body text box and attachment list; display only |
+| `Toolbar` | Grouped glyph buttons for refresh, mark read/unread, hide/restore, mark all read and show hidden messages |
 | `EmptyState` | Reuse Core.UI `EmptyState` for no mail and no selection |
 | `Banner` | Error strip with accessible name |
 
@@ -92,8 +97,14 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
   selected message if it is in the filtered list, otherwise clears the reader.
 - Search is applied immediately on each text change; the view raises
   `SearchChanged` with the text; the presenter filters its cached snapshot.
-- Mark all read applies to the current source and search filter; confirmation
-  is not needed because it is reversible by marking unread and mbox is untouched.
+- Mark all read applies to the current source and search filter, excluding
+  hidden messages; confirmation is not needed because it is reversible by
+  marking unread and the mbox is untouched.
+- Hide message records the id in `state.json`; the row leaves the list, counts
+  ignore it and the reader clears. "Show hidden messages" lists hidden rows
+  dimmed at 55% opacity with a "hidden" accessible label; restoring a hidden
+  message removes its id from the hidden set. Selecting a hidden message reads
+  it without marking it read.
 - The reader body is read-only text, so copying is native selection; no HTML
   links are clickable. Search updates immediately on each text change.
 - Notifications use the system notification service with title "Mailbell" and
@@ -103,6 +114,8 @@ ink fold (`#14201C`) and a mint notification dot (`#6EE7B7`).
 
 - `packaging/icons/mailbell.svg`: 512x512 emerald rounded square, cream
   envelope, small dot for notification; no font, no raster.
-- No product icon font; Core.UI supplies symbolic icons.
+- No product icon font; Core.UI supplies symbolic icons and the seven toolbar
+  glyphs are 16 px `StreamGeometry` resources (`MailbellIcon*`) in
+  `Themes/VerdantSignal.axaml`.
 - No screenshots are required for v1; the design is verified by headless view
   tests.

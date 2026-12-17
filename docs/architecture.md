@@ -68,6 +68,10 @@ architecture tests guard this boundary.
   id and returns its full content.
 - `MarkRead(id, read)` and `MarkAllRead(ids)` persist state through
   `IMailboxStateStore`.
+- `Delete(id)` and `Restore(id)` add or remove a hidden id in `DeletedIds` and
+  persist state; `Scan` flags hidden summaries with `IsDeleted`, excludes them
+  from unread counts and new-mail notifications, and prunes `DeletedIds` with
+  the other id sets when every source was readable.
 - `MailboxSourceDiscovery.Discover(home, user, extra)` returns default and
   configured candidates.
 
@@ -75,7 +79,9 @@ All expected failure is a `Result<T>`/`CoreError`; an exception is a bug.
 
 ### State
 
-`MailState` is a JSON document with `Initialized`, `KnownIds` and `ReadIds`.
+`MailState` is a JSON document with `Initialized`, `KnownIds`, `ReadIds` and
+`DeletedIds`. Hidden messages live only in this state; the mbox is never
+modified.
 `MailStateJsonContext` is the source-generated serializer context, AOT-safe.
 The adapter writes owner-only atomically; a corrupt state file is replaced by
 the baseline instead of failing the scan.
@@ -83,10 +89,15 @@ the baseline instead of failing the scan.
 ### Presentation
 
 `MailboxPresenter : PresenterBase<IMailboxView>` owns the state machine: scan,
-filter, selection, reader content, mark read/unread, notification on new mail.
-The view is passive: it publishes `MailboxViewSnapshot` and sends events.
-`MailboxViewSnapshot` contains source items, message items, reader content,
-counts, status text, search text, busy flag and error text.
+filter, selection, reader content, mark read/unread, hide/restore, the
+show-hidden toggle and notification on new mail. Hidden messages are filtered
+out unless the show-hidden toggle is on; counts and mark-all-read ignore them.
+The view is passive: it publishes `MailboxViewSnapshot` and sends events
+(`RefreshRequested`, `MarkReadRequested`, `MarkUnreadRequested`,
+`DeleteRequested`, `RestoreRequested`, `MarkAllReadRequested`,
+`ShowDeletedToggled`). `MailboxViewSnapshot` contains source items, message
+items (with `IsDeleted`), reader content, counts, status text, search text,
+busy flag, error text and `ShowDeleted`.
 
 ## App
 
@@ -96,7 +107,9 @@ counts, status text, search text, busy flag and error text.
 - `CompositionRoot` owns the object graph: Linux file system, atomic state
   store, desktop notifier, source discovery, service and presenter.
 - `MailbellView` is the Avalonia `UserControl` that implements `IMailboxView`.
-  It builds a three-region layout: source sidebar, message list and reader pane.
+  It builds a three-region layout (source sidebar, message list, reader pane)
+  and the header glyph toolbar whose enabled state follows the snapshot;
+  `ReaderPane` is display-only.
 - `ShellWindow` owns the `CoreWindow`, application menu, about box, placement,
   five-second refresh loop and shutdown coordination.
 - `DesktopNotifier` implements the `INotifier` port over the session bus
@@ -148,7 +161,8 @@ lives in `packaging/debian/copyright`.
 ## Decisions
 
 - **Read-only mbox** keeps the product safe around an MTA: a bug cannot lose
-  mail, and a user can still use `mailx` as before.
+  mail, and a user can still use `mailx` as before. Hiding a message is
+  therefore logical: its id lives in `state.json` and is reversible.
 - **Stable content hash ids** decouple read state from file offsets, so appends
   and rotations do not reset read state.
 - **Plain-text reader** removes the HTML attack surface and the web engine
