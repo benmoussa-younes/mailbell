@@ -1,7 +1,4 @@
 #!/usr/bin/make -f
-# Debian source-package rules for Mailbell. The local `build-deb.sh` builds a
-# binary package without debhelper; this file is the policy source for a future
-# signed source package.
 
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT = 1
 export DOTNET_CLI_TELEMETRY_OPTOUT = 1

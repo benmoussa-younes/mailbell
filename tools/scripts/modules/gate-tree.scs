@@ -31,7 +31,7 @@ public function check(base: path, options: map<string, string>) -> list<string> 
         "tools/scripts/modules/gate-tree.scs",
         "tools/scripts/modules/gate-self.scs",
         "tools/scripts/modules/repo.scs",
-        "packaging/build-deb.sh",
+        "packaging/build-deb.scs",
         "packaging/debian/control",
         "packaging/debian/rules",
         "packaging/debian/changelog",

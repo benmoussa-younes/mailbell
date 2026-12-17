@@ -35,7 +35,7 @@ public function findings(base: path) -> list<string> {
     let changelog = repo.read_text(base, "packaging/debian/changelog")
     let control = repo.read_text(base, "packaging/debian/control")
     let markdown = repo.read_text(base, "CHANGELOG.md")
-    let build_script = repo.read_text(base, "packaging/build-deb.sh")
+    let build_script = repo.read_text(base, "packaging/build-deb.scs")
     let props = repo.read_text(base, "Directory.Build.props")
     let rules = repo.read_text(base, "packaging/debian/rules")
     let depends = ["libc6", "libfontconfig1", "libx11-6"]
@@ -59,7 +59,7 @@ public function findings(base: path) -> list<string> {
             problems.append("packaging/debian/control: Depends does not name {dependency}")
         }
         if not build_script.contains(dependency) {
-            problems.append("packaging/build-deb.sh: Depends does not name {dependency}")
+            problems.append("packaging/build-deb.scs: Depends does not name {dependency}")
         }
     }
 

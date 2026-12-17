@@ -1,0 +1,275 @@
+#!/usr/bin/env -S scripts run
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+let packaging_directory = process.script_path().parent()
+let repo = packaging_directory.parent()
+
+function fail(message: string) -> unit {
+    io.write_standard_error_line(message)
+    process.exit_with_code(1)
+}
+
+function write_text(content: string, target: path, label: string) -> unit {
+    match filesystem.write_file_overwrite(content, target) {
+        ok(_) => {
+        }
+        error(failure) => fail("{label}: {failure.kind}: {failure.message}")
+    }
+}
+
+function make_directories(target: path, label: string) -> unit {
+    match filesystem.make_directory_tree(target) {
+        ok(_) => {
+        }
+        error(failure) => fail("{label}: {failure.kind}: {failure.message}")
+    }
+}
+
+function copy_file(source: path, destination: path, label: string) -> unit {
+    match filesystem.copy_file_overwrite(source_path = source, destination_path = destination) {
+        ok(_) => {
+        }
+        error(failure) => fail("{label}: {failure.kind}: {failure.message}")
+    }
+}
+
+function run_checked(program: string, arguments: list<string>, cwd: path) -> string {
+    match process.run(process.request(program, arguments).with_working_directory(cwd)) {
+        ok(completed) => {
+            if completed.exit_code != 0 {
+                fail("{program}: exit {completed.exit_code}: {completed.standard_error.trim_whitespace()}")
+            }
+            return completed.standard_output
+        }
+        error(failure) => {
+            fail("{program}: {failure.kind}: {failure.message}")
+            return ""
+        }
+    }
+}
+
+function run_visible(program: string, arguments: list<string>, cwd: path, environment_overlay: map<string, string>) -> unit {
+    match process.run_inherit(process.request(program, arguments).with_working_directory(cwd).with_environment(environment_overlay)) {
+        ok(exit_code) => {
+            if exit_code != 0 {
+                fail("{program}: exit {exit_code}")
+            }
+        }
+        error(failure) => fail("{program}: {failure.kind}: {failure.message}")
+    }
+}
+
+function read_version(root: path) -> string {
+    let props = match filesystem.read_file(root / "Directory.Build.props") {
+        ok(content) => content
+        error(_) => ""
+    }
+    match props.capture_groups("<VersionPrefix[^>]*>([^<]*)</VersionPrefix>") {
+        ok(groups) => {
+            return groups.get_at_index(1).value_or("").trim_whitespace()
+        }
+        error(_) => {
+            return ""
+        }
+    }
+}
+
+function remove_debug_files(root: path) -> unit {
+    match filesystem.walk_directory(root) {
+        ok(report) => {
+            if report.skipped_paths.length() > 0 {
+                fail("cannot read every entry under {root.to_string()}")
+            }
+            for entry in report.entries {
+                if entry.kind == "file" {
+                    let extension = entry.path.extension()
+                    if extension == "dbg" or extension == "pdb" or extension == "xml" {
+                        match filesystem.remove_file(entry.path) {
+                            ok(_) => {
+                            }
+                            error(failure) => fail("remove {entry.path.to_string()}: {failure.kind}")
+                        }
+                    }
+                }
+            }
+        }
+        error(failure) => fail("walk {root.to_string()}: {failure.kind}")
+    }
+}
+
+function write_md5sums(package_root: path, roots: list<string>) -> unit {
+    let mutable relative_paths: list<string> = []
+    let prefix = package_root.to_string() + "/"
+    for name in roots {
+        let root = package_root / name
+        if not filesystem.path_exists(root) {
+            continue
+        }
+        match filesystem.walk_directory(root) {
+            ok(report) => {
+                if report.skipped_paths.length() > 0 {
+                    fail("cannot read every entry under {root.to_string()}")
+                }
+                for entry in report.entries {
+                    if entry.kind == "file" {
+                        let full = entry.path.to_string()
+                        if full.starts_with(prefix) {
+                            relative_paths.append(full.strip_prefix(prefix))
+                        }
+                    }
+                }
+            }
+            error(failure) => fail("walk {root.to_string()}: {failure.kind}")
+        }
+    }
+    let ordered = relative_paths.sorted()
+    let mutable content = ""
+    if ordered.length() > 0 {
+        content = run_checked("md5sum", ordered, package_root)
+    }
+    write_text(content, package_root / "DEBIAN/md5sums", "write md5sums")
+}
+
+function installed_size_kib(repo: path, package_root: path) -> string {
+    let output = run_checked("du", ["-sk", package_root.to_string()], repo)
+    return output.trim_whitespace().split("\t").get_at_index(0).value_or("").trim_whitespace()
+}
+
+function control_text(version: string, installed_size: string) -> string {
+    return "Package: mailbell\n" +
+    "Version: {version}-1\n" +
+    "Architecture: amd64\n" +
+    "Maintainer: Younes Benmoussa <younes.benmoussa@bit-crafts.com>\n" +
+    "Installed-Size: {installed_size}\n" +
+    "Depends: libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext6, libxrandr2, libxi6, libxcursor1\n" +
+    "Section: net\n" +
+    "Priority: optional\n" +
+    "Homepage: https://github.com/benmoussa-younes/mailbell\n" +
+    "Description: per-user GNOME viewer for local system mbox mail\n" +
+    " Mailbell reads the local mbox files Debian system tools write for the user\n" +
+    " (the spool and home mboxes), lists and searches messages, renders their text\n" +
+    " and remembers what was read in an owner-only state file.\n" +
+    " .\n" +
+    " The mbox is never locked or rewritten, the application runs unprivileged,\n" +
+    " never sends mail and never uses the network. New unread mail raises one\n" +
+    " session-bus notification per scan.\n"
+}
+
+let version = read_version(repo)
+if version == "" {
+    fail("VersionPrefix not found in Directory.Build.props")
+}
+if not filesystem.path_exists(repo / "build-dependencies/core/src/Core/Core.csproj") {
+    fail("Core is missing: run tools/scripts/binaries/core-dependency.scs")
+}
+match process.find_program_path("dotnet") {
+    ok(_) => {
+    }
+    error(_) => fail("dotnet is missing")
+}
+match process.find_program_path("dpkg-deb") {
+    ok(_) => {
+    }
+    error(_) => fail("dpkg-deb is missing (install dpkg-dev)")
+}
+
+let dotnet_environment: map<string, string> = {
+    "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "DOTNET_NOLOGO": "1",
+}
+
+let stage = match filesystem.make_temporary_directory("mailbell-deb-") {
+    ok(directory) => directory
+    error(failure) => {
+        fail("make temporary directory: {failure.kind}")
+        p"."
+    }
+}
+process.defer(() => filesystem.remove_directory_tree(stage).ignore_error())
+let package_root = stage / "pkg"
+
+for relative in [
+    "DEBIAN",
+    "usr/lib/mailbell",
+    "usr/bin",
+    "usr/share/applications",
+    "usr/share/icons/hicolor/scalable/apps",
+    "usr/share/doc/mailbell",
+    "usr/share/man/man1",
+] {
+    make_directories(package_root / relative, "mkdir {relative}")
+}
+
+let app_output = (package_root / "usr/lib/mailbell").to_string()
+run_visible("dotnet", ["publish", (repo / "src/Mailbell.App/Mailbell.App.csproj").to_string(), "-c", "Release", "-r", "linux-x64", "-p:DebugType=none", "-o", app_output], repo, dotnet_environment)
+
+remove_debug_files(package_root / "usr/lib/mailbell")
+match process.find_program_path("strip") {
+    ok(_) => {
+        match process.run(process.request("strip", ["--strip-unneeded", (package_root / "usr/lib/mailbell/libSkiaSharp.so").to_string(), (package_root / "usr/lib/mailbell/libHarfBuzzSharp.so").to_string()])) {
+            ok(_) => {
+            }
+            error(_) => {
+            }
+        }
+    }
+    error(_) => {
+    }
+}
+
+match filesystem.make_symbolic_link(target_path = "../lib/mailbell/mailbell".to_path(), link_path = package_root / "usr/bin/mailbell") {
+    ok(_) => {
+    }
+    error(failure) => fail("symlink usr/bin/mailbell: {failure.kind}")
+}
+
+copy_file(source = repo / "packaging/mailbell.desktop", destination = package_root / "usr/share/applications/mailbell.desktop", label = "copy desktop entry")
+copy_file(source = repo / "packaging/icons/mailbell.svg", destination = package_root / "usr/share/icons/hicolor/scalable/apps/mailbell.svg", label = "copy icon")
+
+let documents = package_root / "usr/share/doc/mailbell"
+for name in ["NOTICE", "THIRD-PARTY", "SECURITY.md", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/LGPL-3.0-or-later.txt", "LICENSES/CC-BY-SA-4.0.txt"] {
+    copy_file(source = repo / name, destination = documents / (repo / name).base_name(), label = "copy {name}")
+}
+copy_file(source = repo / "packaging/debian/copyright", destination = documents / "copyright", label = "copy copyright")
+
+match process.pipeline_to_file_overwrite(
+    [process.request("gzip", ["-9", "-n", "-c", (repo / "packaging/debian/mailbell.1").to_string()])],
+    package_root / "usr/share/man/man1/mailbell.1.gz") {
+    ok(_) => {
+    }
+    error(failure) => fail("gzip man page: {failure.kind}: {failure.message}")
+}
+match process.pipeline_to_file_overwrite(
+    [process.request("gzip", ["-9", "-n", "-c", (repo / "packaging/debian/changelog").to_string()])],
+    documents / "changelog.Debian.gz") {
+    ok(_) => {
+    }
+    error(failure) => fail("gzip changelog: {failure.kind}: {failure.message}")
+}
+
+let installed_size = installed_size_kib(repo, package_root)
+write_text(control_text(version, installed_size), package_root / "DEBIAN/control", "write DEBIAN/control")
+
+let _ = run_checked("find", [package_root.to_string(), "-type", "d", "-exec", "chmod", "0755", "\{\}", "+"], repo)
+let _ = run_checked("find", [package_root.to_string(), "-type", "f", "-exec", "chmod", "0644", "\{\}", "+"], repo)
+match filesystem.set_permissions(package_root / "usr/lib/mailbell/mailbell", 0o755) {
+    ok(_) => {
+    }
+    error(failure) => fail("chmod mailbell: {failure.kind}")
+}
+
+write_md5sums(package_root, ["usr"])
+
+make_directories(repo / "artifacts", "mkdir artifacts")
+let deb = repo / "artifacts" / "mailbell_{version}-1_amd64.deb"
+if filesystem.path_exists(deb) {
+    match filesystem.remove_file(deb) {
+        ok(_) => {
+        }
+        error(failure) => fail("remove old package: {failure.kind}")
+    }
+}
+run_visible("dpkg-deb", ["--build", "--root-owner-group", package_root.to_string(), deb.to_string()], repo, {})
+io.write_standard_output_line("Built {deb.to_string()}")
