@@ -93,7 +93,7 @@ superseded-by: null
 
 ## Keyboard and accessibility
 
-- Tab order: sidebar, search, message list, reader actions, reader body.
+- Tab order: sidebar, search, message list, header toolbar, reader body.
 - The application menu offers Refresh (`F5` hint), Mark all read and Search
   (`Ctrl+F` hint); the standard window close quits.
 - Controls have accessible names; each toolbar glyph exposes its action as
