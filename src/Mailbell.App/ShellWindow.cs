@@ -133,9 +133,18 @@ internal sealed class ShellWindow : IAsyncDisposable
             await _presenter.InitializeAsync(_lifetime.Token).ConfigureAwait(true);
             await _presenter.ActivateAsync(_lifetime.Token).ConfigureAwait(true);
         }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
         catch (Exception exception)
         {
             _content.SetError(exception.Message);
+        }
+
+        if (_lifetime.IsCancellationRequested)
+        {
+            return;
         }
 
         _ = PollLoopAsync();

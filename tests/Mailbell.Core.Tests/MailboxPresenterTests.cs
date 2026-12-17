@@ -3,6 +3,7 @@
 
 using Mailbell.Core.Presentation;
 using Mailbell.Core.Services;
+using Mailbell.Core.Sources;
 using Mailbell.Core.Tests.Fakes;
 
 namespace Mailbell.Core.Tests;
@@ -509,6 +510,78 @@ public sealed class MailboxPresenterTests
         var notification = notifier.Notifications[^1];
         Assert.DoesNotContain("\n", notification.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", notification.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Stop_during_initialization_publishes_nothing_and_disposes()
+    {
+        var files = new BlockingMailboxFileSystem();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        var store = new MemoryStateStore();
+        var notifier = new FakeNotifier();
+        var view = new FakeMailboxView();
+        var service = new MailboxService(
+            files,
+            store,
+            new FixedTimeProvider(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)));
+        var presenter = new MailboxPresenter(view, service, Home, "test", notifier: notifier);
+        var initialization = presenter.InitializeAsync().AsTask();
+        files.WaitUntilBlocked();
+
+        presenter.Stop();
+        files.Release();
+        await initialization;
+        await presenter.DisposeAsync().AsTask();
+
+        Assert.Empty(view.Snapshots);
+        Assert.Empty(notifier.Notifications);
+    }
+
+    [Fact]
+    public async Task A_throwing_busy_callback_does_not_block_later_operations()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body one"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        view.ThrowOnBusy = true;
+
+        try
+        {
+            await presenter.MarkReadAsync(id);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        view.ThrowOnBusy = false;
+        await presenter.MarkReadAsync(id).WaitAsync(TimeSpan.FromSeconds(5));
+        var dispose = presenter.DisposeAsync().AsTask();
+        await dispose.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private sealed class BlockingMailboxFileSystem : IMailboxFileSystem
+    {
+        private readonly FakeMailboxFileSystem _inner = new();
+        private readonly ManualResetEventSlim _blocked = new(false);
+        private readonly ManualResetEventSlim _release = new(false);
+
+        internal void SetFile(string path, string content) => _inner.SetFile(path, content);
+
+        internal void WaitUntilBlocked() => Assert.True(_blocked.Wait(TimeSpan.FromSeconds(5)));
+
+        internal void Release() => _release.Set();
+
+        public global::Core.Results.Result<byte[]> ReadAllBytes(string path, long maxBytes)
+        {
+            _blocked.Set();
+            _release.Wait(TimeSpan.FromSeconds(5));
+            return _inner.ReadAllBytes(path, maxBytes);
+        }
+
+        public global::Core.Results.Result<bool> Exists(string path) => _inner.Exists(path);
+
+        public global::Core.Results.Result<IReadOnlyList<string>> ListFiles(string directory) => _inner.ListFiles(directory);
     }
 
     private static (MailboxPresenter Presenter, FakeMailboxView View, FakeMailboxFileSystem Files, FakeNotifier Notifier, MemoryStateStore Store) Create()

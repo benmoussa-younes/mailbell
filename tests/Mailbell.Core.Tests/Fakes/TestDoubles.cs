@@ -141,6 +141,8 @@ internal sealed class FakeMailboxView : IMailboxView
 
     internal bool Busy { get; private set; }
 
+    internal bool ThrowOnBusy { get; set; }
+
     internal string? Error { get; private set; }
 
     public event Action? RefreshRequested;
@@ -169,7 +171,15 @@ internal sealed class FakeMailboxView : IMailboxView
         Snapshots.Add(snapshot);
     }
 
-    public void SetBusy(bool busy) => Busy = busy;
+    public void SetBusy(bool busy)
+    {
+        if (ThrowOnBusy)
+        {
+            throw new InvalidOperationException("busy failure");
+        }
+
+        Busy = busy;
+    }
 
     public void ShowError(CoreError error) => Error = error.Message;
 
