@@ -36,11 +36,20 @@ superseded-by: null
    recipient, date and text body.
 2. Selecting a message marks it read immediately; its unread dot disappears
    and the unread count drops.
-3. "Mark unread" in the reading pane header restores unread state without
-   touching the mbox.
-4. "Mark all read" in the header toolbar clears every unread message of the
-   current filter and updates counts.
-5. The preview has a maximum width for comfortable reading; long lines wrap.
+3. The header toolbar groups glyph buttons: refresh; mark read and mark unread
+   for the selected message; hide and restore; mark all read and the "Show
+   hidden messages" toggle. Each button carries a tooltip and an accessible
+   name, and is enabled only when it applies to the selection.
+4. "Mark unread" restores unread state without touching the mbox; "Mark read"
+   sets it back.
+5. "Hide message" removes the selected message from Mailbell without touching
+   the mbox: its id is stored in `state.json`, the list, counts, CLI output and
+   notifications ignore it, and the reader clears.
+6. "Show hidden messages" lists hidden messages dimmed with a "hidden"
+   accessible label; selecting one enables "Restore message".
+7. "Mark all read" clears every unread message of the current filter,
+   excluding hidden messages.
+8. The preview has a maximum width for comfortable reading; long lines wrap.
 
 ## Filtering and search
 
@@ -60,7 +69,8 @@ superseded-by: null
   the header updates and one session-bus notification names the number and the
   newest subject, for example `1 new local message: Security update`.
 - Each message is notified once: the known id set is persisted before the
-  notification, so a restart or a second scan does not repeat it.
+  notification, so a restart or a second scan does not repeat it. Hidden
+  messages never produce a notification.
 - The first ever launch only records the baseline and sends no toast. Messages
   that arrive while the application is closed are notified on the next launch.
 - A poll does not start while another operation is in flight, so a manual
@@ -86,8 +96,9 @@ superseded-by: null
 - Tab order: sidebar, search, message list, reader actions, reader body.
 - The application menu offers Refresh (`F5` hint), Mark all read and Search
   (`Ctrl+F` hint); the standard window close quits.
-- Controls have accessible names; the message row exposes subject, sender,
-  date and unread state to assistive technology.
+- Controls have accessible names; each toolbar glyph exposes its action as
+  accessible name and tooltip; the message row exposes subject, sender, date
+  and read, unread or hidden state to assistive technology.
 - The window minimum size is 900x600; below 1000 px of content width the sidebar
   collapses to a compact source selector above the list, keeping the list and
   reader usable.
@@ -97,7 +108,8 @@ superseded-by: null
 
 ## Non-goals in the UI
 
-- No compose, reply, forward, delete, move or mark-as-spam action.
+- No compose, reply, forward, physical delete from the mbox, move or
+  mark-as-spam action; hiding is logical and reversible.
 - No attachment opening, saving or preview.
 - No link click-through from mail bodies and no image loading.
 - No account setup or network configuration.

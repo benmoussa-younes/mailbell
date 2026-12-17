@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] — 2026-12-17
+
+- Grouped glyph toolbar in the header: refresh, mark read, mark unread, hide,
+  restore, mark all read and a show-hidden toggle, with tooltips, accessible
+  names and selection-driven enabled states; the reader pane is display-only.
+- Logical hide: the message id is stored in `state.json` (`DeletedIds`) and
+  excluded from the list, counts, CLI output and notifications; show hidden
+  lists rows dimmed and restore brings a message back; the mbox is untouched.
+- Unit tests for preview, text decoding and message identity, plus headless
+  UI tests for the toolbar, hide/show/restore and end-to-end flows.
+
 ## [0.1.0] — 2026-12-17
 
 - Initial release of Mailbell, the per-user GNOME viewer for local system mbox

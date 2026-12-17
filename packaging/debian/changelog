@@ -1,3 +1,13 @@
+mailbell (0.2.0-1) unstable; urgency=medium
+
+  * Grouped glyph toolbar with mark read, mark unread, hide, restore, mark
+    all read and show hidden messages actions.
+  * Logical hide in state.json with restore; the mbox is never written.
+  * Unit tests and headless UI tests for toolbar, hide/restore and preview,
+    decoder and identity helpers.
+
+ -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 14:00:00 +0000
+
 mailbell (0.1.0-1) unstable; urgency=medium
 
   * Initial release of Mailbell, the per-user GNOME viewer for local system

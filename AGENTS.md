@@ -89,7 +89,7 @@ checkout cannot change what this repository builds.
 
 ## Repository facts
 
-- Product version `0.1.0`; licence `GPL-3.0-or-later`; documentation
+- Product version `0.2.0`; licence `GPL-3.0-or-later`; documentation
   `CC-BY-SA-4.0`.
 - Core pin `v0.4.2`; desktop id `mailbell`; XDG namespace `benmoussa/mailbell`.
 - There is no tray icon, no daemon, no D-Bus service and no polkit action.
