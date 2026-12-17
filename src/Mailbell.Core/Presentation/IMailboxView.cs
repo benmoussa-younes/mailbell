@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Core.Mvp.Views;
+
+namespace Mailbell.Core.Presentation;
+
+public interface IMailboxView : IView
+{
+    event Action RefreshRequested;
+
+    event Action<string?> SourceSelected;
+
+    event Action<string?> MessageSelected;
+
+    event Action<string> SearchChanged;
+
+    event Action<string> MarkUnreadRequested;
+
+    event Action MarkAllReadRequested;
+
+    void ShowSnapshot(MailboxViewSnapshot snapshot);
+
+    void SetError(string? message);
+}

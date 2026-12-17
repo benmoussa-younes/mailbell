@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+import "./versions.scs" as versions
+
+function first_line(text: string) -> string {
+    return text.split("\n")[0].trim_whitespace()
+}
+
+function between(text: string, opening: string, closing: string) -> string {
+    let parts = text.split(opening)
+    if parts.length() < 2 {
+        return ""
+    }
+    return parts[1].split(closing)[0]
+}
+
+function field(text: string, name: string) -> string {
+    for line in text.split("\n") {
+        if line.starts_with(name) {
+            return line.strip_prefix(name).trim_whitespace()
+        }
+    }
+    return ""
+}
+
+public function version(base: path) -> string {
+    let changelog = repo.read_text(base, "packaging/debian/changelog")
+    return between(first_line(changelog), "(", ")")
+}
+
+public function findings(base: path) -> list<string> {
+    let mutable problems: list<string> = []
+    let changelog = repo.read_text(base, "packaging/debian/changelog")
+    let control = repo.read_text(base, "packaging/debian/control")
+    let markdown = repo.read_text(base, "CHANGELOG.md")
+    let build_script = repo.read_text(base, "packaging/build-deb.sh")
+    let props = repo.read_text(base, "Directory.Build.props")
+    let rules = repo.read_text(base, "packaging/debian/rules")
+    let depends = ["libc6", "libfontconfig1", "libx11-6"]
+
+    let version_text = between(first_line(changelog), "(", ")")
+    let upstream = version_text.split("-")[0]
+    if not versions.is_release_version(upstream) {
+        problems.append("packaging/debian/changelog: first line carries '{version_text}', expected X.Y.Z-N")
+    }
+    if version_text != upstream + "-1" {
+        problems.append("packaging/debian/changelog: first line carries '{version_text}', expected '{upstream}-1'")
+    }
+
+    let control_version = field(control, "Version:")
+    if control_version != "" and control_version != upstream {
+        problems.append("packaging/debian/control: Version '{control_version}' != changelog '{upstream}'")
+    }
+    let control_depends = field(control, "Depends:")
+    for dependency in depends {
+        if not control_depends.contains(dependency) {
+            problems.append("packaging/debian/control: Depends does not name {dependency}")
+        }
+        if not build_script.contains(dependency) {
+            problems.append("packaging/build-deb.sh: Depends does not name {dependency}")
+        }
+    }
+
+    let mutable announced = ""
+    for line in markdown.split("\n") {
+        let trimmed = line.trim_whitespace()
+        if announced == "" and trimmed.starts_with("## [") and not trimmed.starts_with("## [Unreleased]") {
+            announced = between(trimmed, "[", "]")
+        }
+    }
+    if announced != upstream {
+        problems.append("CHANGELOG.md: top release '{announced}' != changelog '{upstream}'")
+    }
+    if not props.contains(">{upstream}</VersionPrefix>") {
+        problems.append("Directory.Build.props: VersionPrefix is not {upstream}")
+    }
+
+    for surface in [
+        "packaging/mailbell.desktop",
+        "packaging/icons/mailbell.svg",
+        "packaging/debian/copyright",
+        "packaging/debian/mailbell.1",
+    ] {
+        if not repo.exists(base, surface) {
+            problems.append("missing {surface}")
+        }
+    }
+    if not rules.contains("usr/lib/mailbell") {
+        problems.append("packaging/debian/rules: no usr/lib/mailbell install prefix")
+    }
+    if not rules.contains("src/Mailbell.App") {
+        problems.append("packaging/debian/rules: no app publish")
+    }
+    for unexpected in ["packaging/debian/vpn-manager.postinst", "packaging/polkit", "packaging/dbus"] {
+        if repo.exists(base, unexpected) {
+            problems.append("unexpected packaging surface: {unexpected}")
+        }
+    }
+
+    let lines = changelog.split("\n")
+    for index in range(0, lines.length()) {
+        let line = lines[index]
+        if line.starts_with(" -- ") {
+            continue
+        }
+        if line.length() > 80 {
+            problems.append("packaging/debian/changelog:{index + 1}: {line.length()} characters, Debian allows 80")
+        }
+    }
+    return problems
+}

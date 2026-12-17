@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (for example v0.1.0)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  TMPDIR: /tmp
+
+jobs:
+  gate:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gate.yml
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref_name }}
+
+  build:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the Debian package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mailbell-deb
+          path: artifacts
+
+      - name: Verify tag matches the version
+        run: |
+          version="$(sed -n 's/.*<VersionPrefix[^>]*>\([^<]*\)<\/VersionPrefix>.*/\1/p' Directory.Build.props | head -1)"
+          test -n "$version"
+          test "$version" = "${TAG#v}"
+          deb_version="$(sed -n '1s/^mailbell (\([^)]*\)).*/\1/p' packaging/debian/changelog)"
+          test "$deb_version" = "${version}-1"
+
+      - name: Verify the release tag is signed and on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ref="$GITHUB_REF"
+          if [ "${ref#refs/tags/}" = "$ref" ]; then
+            ref="refs/tags/${TAG}"
+          fi
+          api_path="repos/${GH_REPO}/git"
+          api_ref="${ref#refs/}"
+          object_type="$(gh api "${api_path}/ref/${api_ref}" -q .object.type)"
+          object_sha="$(gh api "${api_path}/ref/${api_ref}" -q .object.sha)"
+          case "$object_type" in
+            tag)
+              verified="$(gh api "${api_path}/tags/${object_sha}" -q .verification.verified)"
+              ;;
+            *)
+              echo "TAG_OBJECT_UNEXPECTED: ${ref} is a ${object_type}; an annotated signed tag is required" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$verified" != "true" ]; then
+            echo "TAG_SIGNATURE_UNVERIFIED: ${ref} is not verified" >&2
+            exit 1
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          tag_sha="$(git rev-list -n1 "${TAG}")"
+          if [ "$head_sha" != "$tag_sha" ]; then
+            echo "TAG_CHECKOUT_MISMATCH: HEAD ${head_sha} is not ${ref}" >&2
+            exit 1
+          fi
+          status="$(gh api "repos/${GH_REPO}/compare/${head_sha}...main" -q .status)"
+          case "$status" in
+            ahead|identical)
+              ;;
+            *)
+              echo "TAG_NOT_ON_MAIN: ${head_sha} is not an ancestor of origin/main (${status})" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Verify the Debian package
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends lintian
+          deb="$(ls artifacts/mailbell_*.deb)"
+          lintian --fail-on error "$deb"
+          root="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$root"
+          test "$(stat -c %a "$root/usr/lib/mailbell/mailbell")" = 755
+          "$root/usr/lib/mailbell/mailbell" --self-test
+
+      - name: Source archive
+        run: |
+          mkdir -p artifacts
+          prefix="mailbell-${TAG}"
+          git archive --format=tar.gz --prefix="${prefix}/" \
+            -o "artifacts/${prefix}-src.tar.gz" HEAD
+
+      - name: SBOM
+        run: pipx run reuse==5.0.2 spdx > artifacts/mailbell.spdx
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum ./*.deb ./*-src.tar.gz ./*.spdx > SHA256SUMS
+
+      - name: Attest build provenance
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: artifacts/*
+
+      - name: Extract the changelog section
+        run: |
+          version="${TAG#v}"
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          if-no-files-found: error
+          path: |
+            artifacts/*
+            release-notes.md
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: .
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "Mailbell ${TAG}" \
+              --notes-file release-notes.md \
+              artifacts/*
+          fi
+          gh release edit "$TAG" --draft=false

@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    let mutable problems: list<string> = []
+    let required: list<string> = [
+        "README.md",
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "SECURITY.md",
+        "CONTRIBUTING.md",
+        "NOTICE",
+        "THIRD-PARTY",
+        "REUSE.toml",
+        "LICENSE",
+        "LICENSES/GPL-3.0-or-later.txt",
+        "CORE_VERSION",
+        "CORE_COMMIT",
+        "global.json",
+        "Directory.Build.props",
+        "Directory.Packages.props",
+        "Mailbell.slnx",
+        "docs/specification.md",
+        "docs/architecture.md",
+        "docs/ux.md",
+        "docs/design.md",
+        "src/Mailbell.Core/Mailbell.Core.csproj",
+        "src/Mailbell.App/Mailbell.App.csproj",
+        "tests/Mailbell.Core.Tests/Mailbell.Core.Tests.csproj",
+        "tests/Mailbell.App.Tests/Mailbell.App.Tests.csproj",
+        "tools/scripts/binaries/gate.scs",
+        "tools/scripts/binaries/core-dependency.scs",
+        "tools/scripts/modules/contract.scs",
+        "tools/scripts/modules/gate-tree.scs",
+        "tools/scripts/modules/gate-self.scs",
+        "tools/scripts/modules/repo.scs",
+        "packaging/build-deb.sh",
+        "packaging/debian/control",
+        "packaging/debian/rules",
+        "packaging/debian/changelog",
+        "packaging/debian/copyright",
+        "packaging/debian/mailbell.1",
+        "packaging/mailbell.desktop",
+        "packaging/icons/mailbell.svg",
+    ]
+    for relative in required {
+        if not repo.exists(base, relative) {
+            problems.append("missing {relative}")
+        }
+    }
+
+    match repo.git_files(base) {
+        ok(files) => {
+            let allowed_root_markdown = ["README.md", "AGENTS.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md"]
+            let mutable agents = 0
+            for raw in files {
+                let file = raw.trim_whitespace()
+                if file.ends_with(".md") and not file.contains("/") and not allowed_root_markdown.contains(file) {
+                    problems.append("unexpected root markdown: {file}")
+                }
+                if file == "AGENTS.md" {
+                    agents += 1
+                }
+                if file.starts_with("bin/") or file.starts_with("obj/") or file.starts_with("TestResults/") or file.starts_with("artifacts/") or file.ends_with(".deb") {
+                    problems.append("tracked build output: {file}")
+                }
+            }
+            if agents != 1 {
+                problems.append("expected one root AGENTS.md, found {agents}")
+            }
+        }
+        error(reason) => {
+            problems.append(reason)
+        }
+    }
+
+    for relative in [".agents", ".opencode", ".vscode", "vendor"] {
+        match repo.git(base, ["ls-files", "--", relative], repo.tool_environment()) {
+            ok(completed) => {
+                if completed.standard_output.trim_whitespace() != "" {
+                    problems.append("local or vendored tree: {relative}")
+                }
+            }
+            error(failure) => {
+                problems.append("git ls-files {relative}: {failure.kind}")
+            }
+        }
+    }
+
+    for problem in repo.absent_problems(
+        base,
+        "internal host or personal path",
+        ["/home/younes", "/srv/github", "old-archive-do-not-read"],
+        [".", ":(exclude)tools/scripts/modules/gate-tree.scs"],
+        repo.tool_environment()) {
+        problems.append(problem)
+    }
+    for problem in repo.absent_problems(
+        base,
+        "old product name",
+        ["bitcrafts|BitCrafts"],
+        [".", ":(exclude)tools/scripts/modules/gate-tree.scs"],
+        repo.tool_environment()) {
+        problems.append(problem)
+    }
+    return problems
+}

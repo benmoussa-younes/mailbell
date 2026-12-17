@@ -1,0 +1,20 @@
+Source: mailbell
+Section: net
+Priority: optional
+Maintainer: Younes Benmoussa <younes.benmoussa@bit-crafts.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/benmoussa-younes/mailbell
+Rules-Requires-Root: no
+
+Package: mailbell
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext6, libxrandr2, libxi6, libxcursor1
+Description: per-user GNOME viewer for local system mbox mail
+ Mailbell reads the local mbox files Debian system tools write for the user
+ (the spool and home mboxes), lists and searches messages, renders their text
+ and remembers what was read in an owner-only state file.
+ .
+ The mbox is never locked or rewritten, the application runs unprivileged,
+ never sends mail and never uses the network. New unread mail raises one
+ session-bus notification per scan.

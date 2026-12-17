@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+public function profile() -> string {
+    return "csharp-app"
+}
+
+public function extras() -> list<string> {
+    return []
+}
+
+public function mandatory() -> list<string> {
+    return [
+        "tree",
+        "secrets",
+        "build",
+        "format",
+        "analyzers",
+        "tests",
+        "aot",
+        "packaging",
+        "core",
+        "reuse",
+        "shellcheck",
+        "self",
+    ]
+}
+
+public function advisory() -> list<string> {
+    return []
+}
+
+public function static_checks() -> list<string> {
+    return ["tree", "secrets", "format", "analyzers", "reuse", "shellcheck", "self"]
+}
+
+public function route(name: string) -> string {
+    if name == "tree" {
+        return "gate-tree.scs"
+    }
+    if name == "secrets" {
+        return "gate-secrets.scs"
+    }
+    if name == "build" {
+        return "gate-build.scs"
+    }
+    if name == "format" {
+        return "gate-format.scs"
+    }
+    if name == "analyzers" {
+        return "gate-lint.scs"
+    }
+    if name == "tests" {
+        return "gate-tests.scs"
+    }
+    if name == "aot" {
+        return "gate-aot.scs"
+    }
+    if name == "packaging" {
+        return "gate-packaging.scs"
+    }
+    if name == "core" {
+        return "gate-core.scs"
+    }
+    if name == "reuse" {
+        return "gate-licence.scs"
+    }
+    if name == "shellcheck" {
+        return "gate-shellcheck.scs"
+    }
+    if name == "self" {
+        return "gate-self.scs"
+    }
+    return ""
+}

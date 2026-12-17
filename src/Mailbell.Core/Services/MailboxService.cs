@@ -1,0 +1,341 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Globalization;
+using Core.Results;
+using Mailbell.Core.Mbox;
+using Mailbell.Core.Model;
+using Mailbell.Core.Sources;
+using Mailbell.Core.State;
+
+namespace Mailbell.Core.Services;
+
+public sealed class MailboxService
+{
+    public const long MaxSourceBytes = 32L * 1024 * 1024;
+
+    public const int MaxMessageBytes = 2 * 1024 * 1024;
+
+    public const int MaxMessages = 5_000;
+
+    private readonly IMailboxFileSystem _fileSystem;
+    private readonly IMailboxStateStore _stateStore;
+    private readonly TimeProvider _timeProvider;
+    private readonly object _gate = new();
+    private MailState? _state;
+    private HashSet<string>? _known;
+    private HashSet<string>? _read;
+    private string? _stateWarning;
+
+    public MailboxService(
+        IMailboxFileSystem fileSystem,
+        IMailboxStateStore stateStore,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentNullException.ThrowIfNull(stateStore);
+
+        _fileSystem = fileSystem;
+        _stateStore = stateStore;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public IReadOnlyList<MailboxSource> DiscoverSources(
+        string homeDirectory,
+        string userName,
+        IReadOnlyList<string>? extraSources = null) =>
+        MailboxSourceDiscovery.Discover(_fileSystem, homeDirectory, userName, extraSources);
+
+    public Result<MailboxScan> Scan(IReadOnlyList<MailboxSource> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+
+        lock (_gate)
+        {
+            return ScanLocked(sources);
+        }
+    }
+
+    private Result<MailboxScan> ScanLocked(IReadOnlyList<MailboxSource> sources)
+    {
+        EnsureState();
+        var errors = new List<MailboxSourceError>();
+        var messages = new List<MailMessageSummary>();
+        var sourceInfos = new List<MailboxSourceInfo>();
+
+        foreach (var source in sources)
+        {
+            var read = _fileSystem.ReadAllBytes(source.Path, MaxSourceBytes);
+            if (!read.TryGetValue(out var data))
+            {
+                errors.Add(new MailboxSourceError(source.Path, read.Error.Message));
+                sourceInfos.Add(new MailboxSourceInfo(source.Name, source.Path, false, 0, 0, read.Error.Message));
+                continue;
+            }
+
+            var rawMessages = MboxReader.Split(data);
+            var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+            var messageCount = 0;
+            var unread = 0;
+            string? firstError = null;
+
+            foreach (var raw in rawMessages)
+            {
+                if (raw.Length > MaxMessageBytes)
+                {
+                    firstError ??= "A message is above the size limit and was skipped.";
+                    AddOnce(errors, source.Path, firstError);
+                    continue;
+                }
+
+                var span = data.AsSpan(raw.Offset, raw.Length);
+                var parsed = MboxMessageParser.Parse(source.Path, raw, span);
+                var messageId = NextIdentity(source.Path, parsed, occurrences);
+                var isRead = _read!.Contains(messageId);
+                messageCount++;
+                if (!isRead)
+                {
+                    unread++;
+                }
+
+                messages.Add(new MailMessageSummary(
+                    messageId,
+                    source.Path,
+                    source.Name,
+                    raw.Index,
+                    parsed.From,
+                    parsed.To,
+                    parsed.Subject,
+                    parsed.Date,
+                    MailPreview.Summarize(parsed.Body),
+                    parsed.SizeBytes,
+                    isRead));
+            }
+
+            sourceInfos.Add(new MailboxSourceInfo(source.Name, source.Path, true, messageCount, unread, firstError));
+        }
+
+        var ordered = messages
+            .OrderByDescending(static message => message.Date ?? DateTimeOffset.MinValue)
+            .ThenBy(static message => message.SourceName, StringComparer.Ordinal)
+            .ThenBy(static message => message.Index)
+            .Take(MaxMessages)
+            .ToArray();
+        if (messages.Count > MaxMessages)
+        {
+            errors.Add(new MailboxSourceError("scan", "The message list was truncated to the newest messages."));
+        }
+
+        var newMessages = new List<MailMessageSummary>();
+        if (_state!.Initialized)
+        {
+            foreach (var message in ordered)
+            {
+                if (!_known!.Contains(message.Id) && !message.IsRead)
+                {
+                    newMessages.Add(message);
+                }
+            }
+        }
+        else
+        {
+            _state.Initialized = true;
+        }
+
+        foreach (var message in ordered)
+        {
+            _known!.Add(message.Id);
+        }
+
+        var hasSourceErrors = errors.Exists(static error => !string.Equals(error.Path, "state", StringComparison.Ordinal));
+        if (!hasSourceErrors)
+        {
+            var present = ordered.Select(static message => message.Id).ToHashSet(StringComparer.Ordinal);
+            _known!.RemoveWhere(id => !present.Contains(id));
+            _read!.RemoveWhere(id => !present.Contains(id));
+        }
+
+        if (_stateWarning is not null)
+        {
+            errors.Add(new MailboxSourceError("state", _stateWarning));
+            _stateWarning = null;
+        }
+
+        var saved = SaveState();
+        if (saved.TryGetError(out var saveError))
+        {
+            errors.Add(new MailboxSourceError("state", saveError.Message));
+        }
+
+        return Result<MailboxScan>.Success(new MailboxScan(
+            sourceInfos,
+            ordered,
+            newMessages,
+            errors,
+            _timeProvider.GetUtcNow()));
+    }
+
+    public Result<MailMessageContent> ReadMessage(string sourcePath, string messageId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+        lock (_gate)
+        {
+            var read = _fileSystem.ReadAllBytes(sourcePath, MaxSourceBytes);
+            if (!read.TryGetValue(out var data))
+            {
+                return Result<MailMessageContent>.Failure(read.Error);
+            }
+
+            var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var raw in MboxReader.Split(data))
+            {
+                if (raw.Length > MaxMessageBytes)
+                {
+                    continue;
+                }
+
+                var parsed = MboxMessageParser.Parse(sourcePath, raw, data.AsSpan(raw.Offset, raw.Length));
+                var candidateId = NextIdentity(sourcePath, parsed, occurrences);
+                if (!string.Equals(candidateId, messageId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var dateText = parsed.Date is { } date
+                    ? date.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    : "Unknown date";
+
+                return Result<MailMessageContent>.Success(new MailMessageContent(
+                    candidateId,
+                    parsed.Subject,
+                    parsed.From,
+                    parsed.To,
+                    dateText,
+                    parsed.Body,
+                    parsed.Attachments,
+                    parsed.IsHtmlConverted));
+            }
+
+            return Result<MailMessageContent>.Failure(new CoreError(
+                MailboxErrorCodes.MessageNotFound,
+                "The message is no longer present in its source file."));
+        }
+    }
+
+    public Result<bool> MarkRead(string messageId, bool isRead)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+        lock (_gate)
+        {
+            EnsureState();
+            _known!.Add(messageId);
+            var changed = isRead ? _read!.Add(messageId) : _read!.Remove(messageId);
+            if (!changed)
+            {
+                return Result<bool>.Success(false);
+            }
+
+            var saved = SaveState();
+            if (saved.TryGetError(out var error))
+            {
+                return Result<bool>.Failure(error);
+            }
+
+            return Result<bool>.Success(true);
+        }
+    }
+
+    public Result<int> MarkAllRead(IEnumerable<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
+
+        lock (_gate)
+        {
+            EnsureState();
+            var count = 0;
+            foreach (var messageId in messageIds)
+            {
+                if (string.IsNullOrWhiteSpace(messageId))
+                {
+                    continue;
+                }
+
+                _known!.Add(messageId);
+                if (_read!.Add(messageId))
+                {
+                    count++;
+                }
+            }
+
+            if (count == 0)
+            {
+                return Result<int>.Success(0);
+            }
+
+            var saved = SaveState();
+            if (saved.TryGetError(out var error))
+            {
+                return Result<int>.Failure(error);
+            }
+
+            return Result<int>.Success(count);
+        }
+    }
+
+    private void EnsureState()
+    {
+        if (_state is not null)
+        {
+            return;
+        }
+
+        var loaded = _stateStore.Load();
+        if (loaded.TryGetValue(out var state))
+        {
+            _state = state;
+        }
+        else
+        {
+            _stateWarning = string.Concat("The previous state could not be read: ", loaded.Error.Message);
+            _state = new MailState();
+        }
+        _known = new HashSet<string>(_state.KnownIds, StringComparer.Ordinal);
+        _read = new HashSet<string>(_state.ReadIds, StringComparer.Ordinal);
+    }
+
+    private Result<bool> SaveState()
+    {
+        _state!.KnownIds = [.. _known!];
+        _state.ReadIds = [.. _read!];
+        return _stateStore.Save(_state);
+    }
+
+    private static string NextIdentity(
+        string sourcePath,
+        ParsedMessage parsed,
+        Dictionary<string, int> occurrences)
+    {
+        var occurrence = occurrences.GetValueOrDefault(parsed.CanonicalKey);
+        occurrences[parsed.CanonicalKey] = occurrence + 1;
+        return occurrence == 0
+            ? parsed.MessageId
+            : MessageIdentity.Compute(sourcePath, parsed.CanonicalKey, occurrence);
+    }
+
+    private static void AddOnce(List<MailboxSourceError> errors, string path, string message)
+    {
+        foreach (var existing in errors)
+        {
+            if (string.Equals(existing.Path, path, StringComparison.Ordinal) &&
+                string.Equals(existing.Message, message, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        errors.Add(new MailboxSourceError(path, message));
+    }
+}

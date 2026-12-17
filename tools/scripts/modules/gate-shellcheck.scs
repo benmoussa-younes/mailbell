@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+import "./shellcheck.scs" as shellcheck
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    let files: list<string> = ["packaging/build-deb.sh"]
+    let mutable arguments = ["-S", "warning"]
+    for file in files {
+        arguments.append(file)
+    }
+    return shellcheck.shellcheck_problems(base, "shellcheck", arguments, repo.tool_environment())
+}

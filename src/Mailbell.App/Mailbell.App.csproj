@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>mailbell</AssemblyName>
+    <Description>Avalonia desktop viewer for local system mbox mail on a Debian GNOME host.</Description>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <UseSizeOptimizedLinq>false</UseSizeOptimizedLinq>
+    <IlcDehydrate>false</IlcDehydrate>
+    <DebuggerSupport>false</DebuggerSupport>
+    <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Wayland" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Tmds.DBus.Protocol" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mailbell.Core\Mailbell.Core.csproj" />
+    <ProjectReference Include="../../build-dependencies/core/src/Core/Core.csproj" />
+    <ProjectReference Include="../../build-dependencies/core/src/Core.Platform.Linux/Core.Platform.Linux.csproj" />
+    <ProjectReference Include="../../build-dependencies/core/src/Core.UI/Core.UI.csproj" />
+    <ProjectReference Include="../../build-dependencies/core/src/Core.Mvp/Core.Mvp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mailbell.App.Tests" />
+  </ItemGroup>
+</Project>

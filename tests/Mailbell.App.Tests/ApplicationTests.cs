@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+
+namespace Mailbell.App.Tests;
+
+public sealed class ApplicationTests
+{
+    [Fact]
+    public void Self_test_passes_on_the_product_contracts()
+    {
+        using var output = new StringWriter();
+
+        var code = SelfTest.Run(output);
+
+        Assert.Equal(0, code);
+        Assert.Contains("SELF-TEST PASS", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_application_menu_offers_refresh_mark_all_and_search()
+    {
+        var menu = ShellWindow.ApplicationMenu();
+
+        var ids = menu.Commands.Select(command => command.Id).ToArray();
+        Assert.Contains("refresh", ids);
+        Assert.Contains("mark-all-read", ids);
+        Assert.Contains("focus-search", ids);
+    }
+
+    [Fact]
+    public void A_missing_runtime_directory_is_created_owner_only_under_the_state_home()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mailbell-runtime-" + Guid.NewGuid().ToString("N"));
+        var savedRuntime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        var savedState = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
+        try
+        {
+            Environment.SetEnvironmentVariable("XDG_RUNTIME_DIR", null);
+            Environment.SetEnvironmentVariable("XDG_STATE_HOME", root);
+
+            var directory = Program.EnsureRuntimeDirectory();
+
+            Assert.NotNull(directory);
+            Assert.StartsWith(root, directory, StringComparison.Ordinal);
+            Assert.Equal(directory, Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"));
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(directory));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XDG_RUNTIME_DIR", savedRuntime);
+            Environment.SetEnvironmentVariable("XDG_STATE_HOME", savedState);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void An_existing_runtime_directory_is_kept()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mailbell-existing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var saved = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("XDG_RUNTIME_DIR", root);
+
+            Assert.Equal(root, Program.EnsureRuntimeDirectory());
+            Assert.True(Directory.Exists(root));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XDG_RUNTIME_DIR", saved);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+}

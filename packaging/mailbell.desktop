@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mailbell
+GenericName=Local Mail
+Comment=Read local system mbox mail for the current user
+Exec=mailbell
+Icon=mailbell
+StartupWMClass=mailbell
+Terminal=false
+Categories=Network;Email;
+Keywords=Mail;Mbox;Local;System;Notifications;
+StartupNotify=true

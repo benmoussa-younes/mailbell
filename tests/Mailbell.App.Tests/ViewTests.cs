@@ -1,0 +1,478 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Avalonia.Interactivity;
+using Mailbell.App.Views;
+using Mailbell.Core.Presentation;
+
+namespace Mailbell.App.Tests;
+
+public sealed class ViewTests
+{
+    [Fact]
+    public async Task A_snapshot_renders_sources_messages_and_counts()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.ShowSnapshot(Snapshot());
+
+            Assert.Equal(2, view.SourceRows.Count);
+            Assert.Equal(2, view.MessageRows.Count);
+            Assert.Equal("2 unread \u00b7 2 total", view.UnreadText);
+            Assert.True(view.MessageRows[0].IsUnread);
+            Assert.Equal("root@example.test", view.MessageRows[0].Sender);
+            Assert.Equal("Security update", view.MessageRows[0].SubjectText);
+            Assert.Equal("Security update · Cron report", string.Join(" · ", view.MessageRows.Select(row => row.SubjectText)));
+            Assert.False(view.IsErrorVisible);
+            Assert.False(view.MessageEmpty.IsVisible);
+            Assert.True(view.MarkAllButton.IsEnabled);
+        });
+    }
+
+    [Fact]
+    public async Task Selecting_a_message_raises_the_message_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? selected = null;
+            view.MessageSelected += id => selected = id;
+            view.ShowSnapshot(Snapshot());
+
+            view.MessageList.SelectedIndex = 1;
+
+            Assert.Equal("second", selected);
+        });
+    }
+
+    [Fact]
+    public async Task Selecting_a_source_raises_the_source_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? selected = "unset";
+            view.SourceSelected += path => selected = path;
+            view.ShowSnapshot(Snapshot());
+
+            view.SourceList.SelectedIndex = 1;
+
+            Assert.Equal("/var/mail/test", selected);
+        });
+    }
+
+    [Fact]
+    public async Task Repeating_the_same_snapshot_does_not_raise_selection_events()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var sourceEvents = 0;
+            var messageEvents = 0;
+            view.SourceSelected += _ => sourceEvents++;
+            view.MessageSelected += _ => messageEvents++;
+            var snapshot = Snapshot();
+
+            view.ShowSnapshot(snapshot);
+            view.ShowSnapshot(snapshot);
+
+            Assert.Equal(0, sourceEvents);
+            Assert.Equal(0, messageEvents);
+            Assert.Equal(2, view.SourceRows.Count);
+            Assert.Equal(2, view.MessageRows.Count);
+        });
+    }
+
+    [Fact]
+    public async Task Rebuilding_a_snapshot_after_selecting_a_source_does_not_throw()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot());
+            view.SourceList.SelectedIndex = 1;
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                Snapshot().Sources,
+                Snapshot().Messages,
+                "/var/mail/test",
+                null,
+                string.Empty,
+                2,
+                2,
+                "Last scan 12:00:00",
+                null,
+                null));
+
+            Assert.Equal(1, view.SourceList.SelectedIndex);
+            Assert.Equal(2, view.MessageRows.Count);
+        });
+    }
+
+    [Fact]
+    public async Task Typing_in_the_search_box_raises_the_search_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? search = null;
+            view.SearchChanged += text => search = text;
+            view.ShowSnapshot(Snapshot());
+
+            view.SearchBox.Text = "audit";
+
+            Assert.Equal("audit", search);
+        });
+    }
+
+    [Fact]
+    public async Task Setting_the_search_text_from_a_snapshot_does_not_raise_the_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var raised = 0;
+            view.SearchChanged += _ => raised++;
+            view.ShowSnapshot(Snapshot(searchText: "preset"));
+
+            Assert.Equal("preset", view.SearchBox.Text);
+            Assert.Equal(0, raised);
+        });
+    }
+
+    [Fact]
+    public async Task The_reader_shows_the_body_and_the_mark_unread_button_raises()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? unread = null;
+            view.MarkUnreadRequested += id => unread = id;
+            view.ShowSnapshot(Snapshot(reader: new MailReaderModel(
+                "first",
+                "Security update",
+                "root@example.test",
+                "younes@example.test",
+                "2026-01-01 10:00",
+                "body text",
+                ["report.txt"],
+                false)));
+
+            Assert.True(view.Reader.HasReader);
+            Assert.Equal("Security update", view.Reader.SubjectText);
+            Assert.Equal("body text", view.Reader.BodyText);
+            Assert.True(view.Reader.AttachmentsVisible);
+            Assert.Contains("report.txt", view.Reader.AttachmentsText, StringComparison.Ordinal);
+
+            view.Reader.MarkUnreadButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            Assert.Equal("first", unread);
+        });
+    }
+
+    [Fact]
+    public async Task An_error_banner_shows_and_hides()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.ShowSnapshot(Snapshot(error: "the source is unreadable"));
+
+            Assert.True(view.IsErrorVisible);
+            Assert.Equal("the source is unreadable", view.ErrorText);
+
+            view.ShowSnapshot(Snapshot());
+
+            Assert.False(view.IsErrorVisible);
+            Assert.Equal(string.Empty, view.ErrorText);
+        });
+    }
+
+    [Fact]
+    public async Task Busy_toggles_the_progress_bar()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.SetBusy(true);
+            Assert.True(view.IsProgressVisible);
+
+            view.SetBusy(false);
+            Assert.False(view.IsProgressVisible);
+        });
+    }
+
+    [Fact]
+    public async Task The_narrow_layout_hides_the_sidebar_and_shows_the_compact_source()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot());
+
+            view.ApplyLayout(900);
+
+            Assert.False(view.IsSidebarVisible);
+            Assert.True(view.IsCompactSourceVisible);
+
+            view.ApplyLayout(1200);
+
+            Assert.True(view.IsSidebarVisible);
+            Assert.False(view.IsCompactSourceVisible);
+        });
+    }
+
+    [Fact]
+    public async Task The_compact_source_selector_raises_the_source_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            string? selected = "unset";
+            view.SourceSelected += path => selected = path;
+            view.ShowSnapshot(Snapshot());
+
+            view.CompactSource.SelectedIndex = 1;
+
+            Assert.Equal("/var/mail/test", selected);
+        });
+    }
+
+    [Fact]
+    public async Task An_empty_snapshot_shows_the_empty_state()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                [new MailSourceItem(null, "All mail", "0 messages", 0, 0, true, false, null)],
+                [],
+                null,
+                null,
+                string.Empty,
+                0,
+                0,
+                "Last scan 12:00:00",
+                null,
+                null));
+
+            Assert.True(view.MessageEmpty.IsVisible);
+            Assert.False(view.MessageList.IsVisible);
+            Assert.Equal("No local mail", view.MessageEmpty.Heading);
+            Assert.False(view.MarkAllButton.IsEnabled);
+        });
+    }
+
+    [Fact]
+    public async Task Mark_all_is_enabled_only_when_the_visible_messages_have_unread()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(new MailboxViewSnapshot(
+                [new MailSourceItem(null, "All mail", "1 message", 1, 1, true, false, null)],
+                [new MailMessageItem("id", "System mail", "root@example.test", "subject", "preview", "2026-01-01 10:00", true)],
+                null,
+                null,
+                string.Empty,
+                1,
+                1,
+                "Last scan 12:00:00",
+                null,
+                null));
+
+            Assert.False(view.MarkAllButton.IsEnabled);
+        });
+    }
+
+    [Fact]
+    public async Task The_search_box_does_not_move_when_busy_or_the_status_changes()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_180, Height = 760 };
+            try
+            {
+                window.Show();
+                view.ShowSnapshot(Snapshot(status: "Last scan 07:58:01"));
+                Dispatcher.UIThread.RunJobs();
+                var initial = SearchPosition(view);
+
+                view.SetBusy(true);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(initial, SearchPosition(view));
+
+                view.SetBusy(false);
+                view.ShowSnapshot(Snapshot(status: "Last scan 23:59:59"));
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(initial, SearchPosition(view));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task An_identical_poll_snapshot_keeps_rows_and_search_caret()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot(searchText: "audit"));
+            view.SearchBox.CaretIndex = 3;
+            var row = view.MessageRows[0];
+
+            view.ShowSnapshot(Snapshot(searchText: "audit", status: "Last scan 07:58:06"));
+
+            Assert.Same(row, view.MessageRows[0]);
+            Assert.Equal("audit", view.SearchBox.Text);
+            Assert.Equal(3, view.SearchBox.CaretIndex);
+            Assert.Equal("Last scan 07:58:06", view.StatusText);
+        });
+    }
+
+    [Fact]
+    public async Task The_asset_controls_have_accessible_names()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot());
+
+            Assert.NotEmpty(AutomationProperties.GetName(view.SearchBox) ?? string.Empty);
+            Assert.NotEmpty(AutomationProperties.GetName(view.MessageList) ?? string.Empty);
+            Assert.NotEmpty(AutomationProperties.GetName(view.SourceList) ?? string.Empty);
+            Assert.NotEmpty(AutomationProperties.GetName(view.MessageRows[0]) ?? string.Empty);
+        });
+    }
+
+    [Fact]
+    public async Task A_source_row_shows_the_warning_and_the_error_tooltip()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var row = new SourceRowView(new MailSourceItem(
+                "/var/mail/test",
+                "System mail",
+                "0 messages",
+                0,
+                0,
+                false,
+                true,
+                "The source is unreadable."));
+
+            Assert.True(row.HasWarning);
+            Assert.Equal("The source is unreadable.", row.WarningText);
+            Assert.False(row.IsBadgeVisible);
+        });
+    }
+
+    [Fact]
+    public async Task A_read_message_row_hides_the_unread_dot()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var row = new MessageRowView(new MailMessageItem(
+                "id",
+                "System mail",
+                "root@example.test",
+                "subject",
+                "preview",
+                "2026-01-01 10:00",
+                true));
+
+            Assert.False(row.IsUnread);
+            Assert.Equal("id", row.MessageId);
+        });
+    }
+
+    [Fact]
+    public async Task The_reader_returns_to_the_placeholder_without_a_message()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var reader = new ReaderPane();
+            reader.Show(new MailReaderModel(
+                "id",
+                "subject",
+                "from",
+                "to",
+                "date",
+                "body",
+                [],
+                false));
+
+            Assert.True(reader.HasReader);
+            Assert.False(reader.AttachmentsVisible);
+
+            reader.Show(null);
+
+            Assert.False(reader.HasReader);
+        });
+    }
+
+    [Fact]
+    public async Task The_commands_dispatch_to_the_view_events()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var refreshed = 0;
+            var marked = 0;
+            view.RefreshRequested += () => refreshed++;
+            view.MarkAllReadRequested += () => marked++;
+
+            view.HandleCommand("refresh");
+            view.HandleCommand("mark-all-read");
+            view.HandleCommand("focus-search");
+            view.HandleCommand("unknown");
+
+            Assert.Equal(1, refreshed);
+            Assert.Equal(1, marked);
+        });
+    }
+
+    private static double SearchPosition(MailbellView view)
+    {
+        var point = view.SearchBox.TranslatePoint(new Point(0, 0), view);
+        Assert.NotNull(point);
+        return point.Value.X;
+    }
+
+    internal static string StatusTextOf(MailbellView view) => view.StatusText;
+
+    private static MailboxViewSnapshot Snapshot(
+        string searchText = "",
+        string? error = null,
+        MailReaderModel? reader = null,
+        string status = "Last scan 12:00:00") =>
+        new(
+            [
+                new MailSourceItem(null, "All mail", "2 messages", 2, 2, true, false, null),
+                new MailSourceItem("/var/mail/test", "System mail", "2 messages", 2, 2, false, false, null),
+            ],
+            [
+                new MailMessageItem("first", "System mail", "root@example.test", "Security update", "install ok", "2026-01-01 10:00", false),
+                new MailMessageItem("second", "System mail", "cron@example.test", "Cron report", "nothing", "2026-01-02 10:00", false),
+            ],
+            null,
+            null,
+            searchText,
+            2,
+            2,
+            status,
+            error,
+            reader);
+}

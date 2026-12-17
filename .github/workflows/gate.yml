@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Gate
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to check out (defaults to the triggering commit)'
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+env:
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  TMPDIR: /tmp
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            global.json
+            **/*.csproj
+
+      - name: Gate prerequisites
+        run: >
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends
+          clang zlib1g-dev libfontconfig1 libfreetype6 lintian dpkg-dev shellcheck
+
+      - name: Scripts interpreter
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/scripts.tar.gz" \
+            https://github.com/benmoussa-younes/scripts/releases/download/v0.7.1/scripts_0.7.1_linux-x64.tar.gz
+          echo "399c98121ddfb27e61e4886ced0f41a6a3f91ead71b2ee13d6ccecc1e88eb325  $RUNNER_TEMP/scripts.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scripts.tar.gz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/scripts-0.7.1/scripts" /usr/local/bin/scripts
+          test "$(scripts --version)" = "scripts 0.7.1"
+
+      - name: Core at the pin
+        run: scripts run tools/scripts/binaries/core-dependency.scs
+
+      - name: Check the repository scripts
+        run: |
+          for program in tools/scripts/binaries/*.scs; do
+            scripts check --deny-warnings "$program"
+            scripts format --check "$program"
+          done
+          for module in tools/scripts/modules/*.scs; do
+            scripts check --module --deny-warnings "$module"
+            scripts format --check "$module"
+          done
+
+      - name: Debian package
+        run: packaging/build-deb.sh
+
+      - name: Verify the Debian package
+        run: |
+          deb="$(ls artifacts/mailbell_*.deb)"
+          lintian --fail-on error "$deb"
+          root="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$root"
+          test "$(stat -c %a "$root/usr/lib/mailbell/mailbell")" = 755
+          "$root/usr/lib/mailbell/mailbell" --self-test
+
+      - name: Gate
+        run: scripts run tools/scripts/binaries/gate.scs all --log "$RUNNER_TEMP/gate.log"
+
+      - name: Upload the gate log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-log
+          if-no-files-found: ignore
+          retention-days: 7
+          path: ${{ runner.temp }}/gate.log
+
+      - name: Upload the Debian package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mailbell-deb
+          if-no-files-found: error
+          retention-days: 7
+          path: artifacts/mailbell_*_amd64.deb

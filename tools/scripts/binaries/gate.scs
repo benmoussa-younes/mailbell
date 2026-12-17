@@ -1,0 +1,312 @@
+#!/usr/bin/env -S scripts run
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../modules/contract.scs" as contract
+import "../modules/repo.scs" as repo
+import "../modules/verdict.scs" as verdict
+import "../modules/gate-tree.scs" as gate_tree
+import "../modules/gate-secrets.scs" as gate_secrets
+import "../modules/gate-build.scs" as gate_build
+import "../modules/gate-format.scs" as gate_format
+import "../modules/gate-lint.scs" as gate_lint
+import "../modules/gate-tests.scs" as gate_tests
+import "../modules/gate-aot.scs" as gate_aot
+import "../modules/gate-packaging.scs" as gate_packaging
+import "../modules/gate-core.scs" as gate_core
+import "../modules/gate-licence.scs" as gate_licence
+import "../modules/gate-shellcheck.scs" as gate_shellcheck
+import "../modules/gate-self.scs" as gate_self
+
+function usage() -> string {
+    return "usage: gate.scs [all|static|self|<check>] [--no-build] [--log PATH] [--list] [--help]"
+}
+
+function print_help() -> unit {
+    io.write_standard_output_line(usage())
+    io.write_standard_output_line("  all       every mandatory check (default)")
+    io.write_standard_output_line("  static    tree, secrets, format, analyzers, reuse, shellcheck, self")
+    io.write_standard_output_line("  self      all, then prove the profile contract")
+    io.write_standard_output_line("  <check>   run one mandatory check by name")
+    io.write_standard_output_line("  --list    print the mandatory check names")
+    io.write_standard_output_line("  --log     write the step log to PATH")
+    io.write_standard_output_line("  --no-build")
+    io.write_standard_output_line("  --tag     accepted for compatibility; unused")
+}
+
+function refuse(message: string, argument: string) -> unit {
+    io.write_standard_error_line("gate: {message} {json.encode(json.from_string(argument)).value_or("\"?\"")}")
+    io.write_standard_error_line(usage())
+    process.exit_with_code(2)
+}
+
+function run_route(name: string, base: path, options: map<string, string>) -> list<string> {
+    if name == "tree" {
+        return gate_tree.check(base, options)
+    }
+    if name == "secrets" {
+        return gate_secrets.check(base, options)
+    }
+    if name == "build" {
+        return gate_build.check(base, options)
+    }
+    if name == "format" {
+        return gate_format.check(base, options)
+    }
+    if name == "analyzers" {
+        return gate_lint.check(base, options)
+    }
+    if name == "tests" {
+        return gate_tests.check(base, options)
+    }
+    if name == "aot" {
+        return gate_aot.check(base, options)
+    }
+    if name == "packaging" {
+        return gate_packaging.check(base, options)
+    }
+    if name == "core" {
+        return gate_core.check(base, options)
+    }
+    if name == "reuse" {
+        return gate_licence.check(base, options)
+    }
+    if name == "shellcheck" {
+        return gate_shellcheck.check(base, options)
+    }
+    return ["no route for `{name}`"]
+}
+
+function first_line(text: string) -> string {
+    let lines = text.lines()
+    if lines.length() == 0 {
+        return ""
+    }
+    return lines[0]
+}
+
+function append_log(target: path, text: string) -> unit {
+    match filesystem.append_file(text, target) {
+        ok(_) => {
+        }
+        error(failure) => {
+            io.write_standard_error_line("gate: cannot write the log: {failure.kind}")
+        }
+    }
+}
+
+function report_check(target: path, name: string, problems: list<string>) -> unit {
+    if problems.length() == 0 {
+        append_log(target, "PASS {name}\n")
+        io.write_standard_error_line("PASS {name}")
+    } else {
+        append_log(target, "FAIL {name}: {problems[0]}\n")
+        io.write_standard_error_line("FAIL {name}: {problems[0]}")
+    }
+}
+
+let base = repo.root_from(process.script_path())
+let mandatory = contract.mandatory()
+let mutable valid = ["all", "static", "self", "help"]
+for name in mandatory {
+    if not valid.contains(name) {
+        valid.append(name)
+    }
+}
+
+let mutable command = "all"
+let mutable selected = false
+let mutable no_build = false
+let mutable list_only = false
+let mutable log_argument = ""
+let mutable log_expected = false
+let mutable tag_argument = ""
+let mutable tag_expected = false
+let mutable unknown: list<string> = []
+
+for argument in process.arguments() {
+    if log_expected {
+        log_argument = argument
+        log_expected = false
+    } else if tag_expected {
+        tag_argument = argument
+        tag_expected = false
+    } else if argument == "--log" {
+        log_expected = true
+    } else if argument == "--tag" {
+        tag_expected = true
+    } else if argument == "--no-build" {
+        no_build = true
+    } else if argument == "--list" {
+        list_only = true
+    } else if argument == "--help" or argument == "-h" or argument == "help" {
+        print_help()
+        process.exit_with_code(0)
+    } else if argument.starts_with("-") {
+        unknown.append(argument)
+    } else if selected {
+        refuse("one subcommand only", argument)
+    } else if not valid.contains(argument) {
+        refuse("unknown subcommand", argument)
+    } else {
+        command = argument
+        selected = true
+    }
+}
+
+if log_expected {
+    refuse("option --log needs a path", "--log")
+}
+if tag_expected {
+    refuse("option --tag needs a tag", "--tag")
+}
+if unknown.length() > 0 {
+    refuse("unknown option", unknown[0])
+}
+
+if list_only {
+    io.write_standard_output_line(mandatory.join(" "))
+    process.exit_with_code(0)
+}
+
+let full_run = command == "all" or command == "self"
+let mutable selected_names: list<string> = []
+if full_run {
+    for name in mandatory {
+        if name != "self" {
+            selected_names.append(name)
+        }
+    }
+
+} else if command == "static" {
+    for name in contract.static_checks() {
+        if name != "self" {
+            selected_names.append(name)
+        }
+    }
+} else {
+    selected_names.append(command)
+}
+
+let log_target = repo.log_path(base, log_argument)
+if not repo.mkdir(base, log_target.parent().to_string()) {
+    io.write_standard_error_line("gate: cannot create the log directory for `{log_target}`")
+    process.exit_with_code(2)
+}
+match filesystem.write_file_overwrite("", log_target) {
+    ok(_) => {
+    }
+    error(failure) => {
+        io.write_standard_error_line("gate: cannot create the log: {failure.kind}")
+        process.exit_with_code(2)
+    }
+}
+
+let lock_directory = match environment.get_variable("SCRIPTS_GATE_LOCK_DIRECTORY") {
+    ok(value) => value
+    error(_) => "{repo.temp_root()}/opencode/mailbell"
+}
+if not repo.mkdir(base, lock_directory) {
+    io.write_standard_error_line("gate: cannot create the lock directory `{lock_directory}`")
+    process.exit_with_code(2)
+}
+let lock_target = "{lock_directory}/gate.lock".to_path()
+let mutable lock_result = filesystem.acquire_file_lock(lock_target, 0)
+let mutable locked = false
+let mutable waits = 0
+while not locked and waits < 60 {
+    match lock_result {
+        ok(_) => {
+            locked = true
+        }
+        error(failure) => {
+            if failure.kind != "timed_out" {
+                io.write_standard_error_line("gate: cannot take the lock: {failure.kind}")
+                process.exit_with_code(2)
+            }
+            if waits == 0 {
+                io.write_standard_error_line("gate: another gate holds {lock_target}; waiting")
+            }
+            match time.sleep_milliseconds(1000) {
+                ok(_) => {
+                }
+                error(_) => {
+                }
+            }
+            waits += 1
+            lock_result = filesystem.acquire_file_lock(lock_target, 0)
+        }
+    }
+}
+if not locked {
+    io.write_standard_error_line("gate: the lock is still held after 60 seconds")
+    process.exit_with_code(1)
+}
+
+let no_build_value = match no_build {
+    true => "1"
+    false => "0"
+}
+let options: map<string, string> = {
+    "no_build": no_build_value,
+    "tag": tag_argument,
+}
+
+let mutable first_problem = ""
+let mutable executed: list<string> = []
+let mutable build_failed = false
+for name in selected_names {
+    if build_failed and (name == "tests" or name == "aot" or name == "integration") {
+        executed.append(name)
+        let skipped = ["skipped: build failed"]
+        report_check(log_target, name, skipped)
+        continue
+    }
+    let problems = run_route(name, base, options)
+    executed.append(name)
+    report_check(log_target, name, problems)
+    if problems.length() > 0 and first_problem == "" {
+        first_problem = "{name}: {first_line(problems[0])}"
+    }
+    if name == "build" and problems.length() > 0 {
+        build_failed = true
+    }
+}
+
+if full_run or command == "static" {
+    let mutable expected: list<string> = []
+    if command == "static" {
+        expected = contract.static_checks()
+    } else {
+        for name in selected_names {
+            expected.append(name)
+        }
+        expected.append("self")
+    }
+    executed.append("self")
+    let self_problems = gate_self.check(base, expected, executed)
+    report_check(log_target, "self", self_problems)
+    if self_problems.length() > 0 and first_problem == "" {
+        first_problem = "self: {first_line(self_problems[0])}"
+    }
+}
+
+let success = first_problem == ""
+let final_line = verdict.line(success, first_problem, log_target.to_string())
+append_log(log_target, final_line + "\n")
+io.write_standard_output_line(final_line)
+
+match lock_result {
+    ok(handle) => {
+        match handle.release() {
+            ok(_) => {
+            }
+            error(_) => {
+            }
+        }
+    }
+    error(_) => {
+    }
+}
+
+process.exit_with_code(verdict.code(success))

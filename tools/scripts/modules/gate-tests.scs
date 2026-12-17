@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+import "./dotnet.scs" as dotnet
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    return dotnet.test_problems(
+        base,
+        "tests",
+        ["test", "Mailbell.slnx", "-c", "Release", "--no-build"],
+        repo.tool_environment())
+}

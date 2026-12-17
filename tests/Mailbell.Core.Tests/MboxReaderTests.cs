@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text;
+using Mailbell.Core.Mbox;
+
+namespace Mailbell.Core.Tests;
+
+public sealed class MboxReaderTests
+{
+    [Fact]
+    public void A_file_without_a_from_line_is_one_message()
+    {
+        var data = Encoding.UTF8.GetBytes("Subject: one\n\nbody\n");
+
+        var messages = MboxReader.Split(data);
+
+        var message = Assert.Single(messages);
+        Assert.Equal(0, message.Offset);
+        Assert.Equal(data.Length, message.Length);
+        Assert.Equal(string.Empty, message.EnvelopeLine);
+    }
+
+    [Fact]
+    public void Empty_input_has_no_messages()
+    {
+        Assert.Empty(MboxReader.Split([]));
+    }
+
+    [Fact]
+    public void Two_mbox_messages_split_on_the_envelope_line()
+    {
+        var data = Encoding.UTF8.GetBytes(string.Concat(
+            "From a@example.test Mon Jan  1 00:00:00 2026\n",
+            "Subject: first\n",
+            "\n",
+            "first body\n",
+            "\n",
+            "From b@example.test Tue Jan  2 00:00:00 2026\n",
+            "Subject: second\n",
+            "\n",
+            "second body\n"));
+
+        var messages = MboxReader.Split(data);
+
+        Assert.Equal(2, messages.Count);
+        Assert.Equal("From a@example.test Mon Jan  1 00:00:00 2026", messages[0].EnvelopeLine);
+        Assert.Equal("From b@example.test Tue Jan  2 00:00:00 2026", messages[1].EnvelopeLine);
+        Assert.Equal("Subject: second", Encoding.UTF8.GetString(data, messages[1].Offset, 15));
+    }
+
+    [Fact]
+    public void An_unescaped_from_line_in_the_body_stays_in_the_message()
+    {
+        var data = Encoding.UTF8.GetBytes(string.Concat(
+            "From a@example.test Mon Jan  1 00:00:00 2026\n",
+            "Subject: one\n",
+            "\n",
+            "first body line\n",
+            "From without a blank before it\n",
+            "still body\n"));
+
+        var messages = MboxReader.Split(data);
+
+        var message = Assert.Single(messages);
+        Assert.Contains("still body", Encoding.UTF8.GetString(data, message.Offset, message.Length), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Escaped_from_lines_in_the_body_do_not_split()
+    {
+        var data = Encoding.UTF8.GetBytes(string.Concat(
+            "From a@example.test Mon Jan  1 00:00:00 2026\n",
+            "Subject: one\n",
+            "\n",
+            ">From escaped\n",
+            "\n",
+            ">From another\n"));
+
+        Assert.Single(MboxReader.Split(data));
+    }
+
+    [Fact]
+    public void Crlf_separators_are_accepted()
+    {
+        var data = Encoding.UTF8.GetBytes(string.Concat(
+            "From a@example.test Mon Jan  1 00:00:00 2026\r\n",
+            "Subject: one\r\n",
+            "\r\n",
+            "body\r\n",
+            "\r\n",
+            "From b@example.test Tue Jan  2 00:00:00 2026\r\n",
+            "Subject: two\r\n",
+            "\r\n",
+            "body\r\n"));
+
+        Assert.Equal(2, MboxReader.Split(data).Count);
+    }
+}

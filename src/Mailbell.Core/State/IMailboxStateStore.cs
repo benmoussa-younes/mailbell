@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Core.Results;
+
+namespace Mailbell.Core.State;
+
+public interface IMailboxStateStore
+{
+    Result<MailState> Load();
+
+    Result<bool> Save(MailState state);
+}

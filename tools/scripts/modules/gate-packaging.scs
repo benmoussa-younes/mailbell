@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./packaging.scs" as packaging
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    return packaging.findings(base)
+}

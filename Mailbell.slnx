@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mailbell.Core/Mailbell.Core.csproj" />
+    <Project Path="src/Mailbell.App/Mailbell.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mailbell.Core.Tests/Mailbell.Core.Tests.csproj" />
+    <Project Path="tests/Mailbell.App.Tests/Mailbell.App.Tests.csproj" />
+  </Folder>
+</Solution>

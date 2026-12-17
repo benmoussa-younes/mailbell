@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    let mutable problems: list<string> = []
+    let gpl = repo.read_text(base, "LICENSES/GPL-3.0-or-later.txt")
+    if not gpl.contains("GNU GENERAL PUBLIC LICENSE") {
+        problems.append("LICENSES/GPL-3.0-or-later.txt does not carry the GPL text")
+    }
+    let root_licence = repo.read_text(base, "LICENSE")
+    if root_licence == "" or root_licence != gpl {
+        problems.append("LICENSE does not match LICENSES/GPL-3.0-or-later.txt")
+    }
+    let reuse_toml = repo.read_text(base, "REUSE.toml")
+    if not reuse_toml.contains("GPL-3.0-or-later") {
+        problems.append("REUSE.toml does not declare GPL-3.0-or-later")
+    }
+    if not reuse_toml.contains("CC-BY-SA-4.0") {
+        problems.append("REUSE.toml does not declare CC-BY-SA-4.0")
+    }
+    match repo.git_files(base) {
+        ok(files) => {
+            for raw in files {
+                let file = raw.trim_whitespace()
+                if file == "" {
+                    continue
+                }
+                if file.ends_with(".cs") or file.ends_with(".scs") {
+                    let text = repo.read_text(base, file)
+                    if not text.contains("SPDX-License-Identifier") {
+                        problems.append("SPDX header missing: {file}")
+                    }
+                }
+            }
+        }
+        error(reason) => {
+            problems.append(reason)
+        }
+    }
+    return problems
+}

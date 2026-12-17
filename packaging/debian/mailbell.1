@@ -1,0 +1,42 @@
+.TH MAILBELL 1 "2026-12-17" "Mailbell 0.1.0" "User Commands"
+.SH NAME
+mailbell \- read local system mbox mail on a Debian GNOME desktop
+.SH SYNOPSIS
+.B mailbell
+[\fB\-\-source\fR \fIpath\fR] [\fB\-\-list\fR | \fB\-\-show\fR \fIid\fR | \fB\-\-self-test\fR | \fB\-\-version\fR | \fB\-\-help\fR]
+.SH DESCRIPTION
+Mailbell is a per-user GNOME application that lists and reads local system mbox
+mail. It discovers /var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox and ~/Mailbox,
+lists messages, renders their text and remembers read state in
+$XDG_STATE_HOME/benmoussa/mailbell/state.json.
+.PP
+The mbox is opened read-only and no-follow. Mailbell never sends mail, never
+uses the network and never modifies an mbox file. New unread mail raises one
+session-bus notification per scan after the first baseline scan.
+.SH OPTIONS
+.TP
+.B \-\-source \fIpath\fR
+Add an mbox file to the sources for this invocation.
+.TP
+.B \-\-list
+Print one line per message: id, source, date and subject separated by tabs.
+.TP
+.B \-\-show \fIid\fR
+Print one message by id with its headers and body.
+.TP
+.B \-\-self-test
+Run the display-free self-test and print SELF-TEST PASS.
+.TP
+.B \-\-version
+Print the version and licence notice.
+.TP
+.B \-\-help
+Print the usage text.
+.SH FILES
+.TP
+.I $XDG_STATE_HOME/benmoussa/mailbell/state.json
+Owner-only read and known message identifiers.
+.SH EXIT STATUS
+0 on success, 1 on a failed command or message lookup, 2 on a usage error.
+.SH AUTHOR
+Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>

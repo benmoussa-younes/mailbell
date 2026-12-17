@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./repo.scs" as repo
+
+function publish(base: path, output: string, options: map<string, string>) -> list<string> {
+    let target = (output + "/mailbell").to_path()
+    if options["no_build"] == "1" and filesystem.path_exists(target) {
+        return []
+    }
+    match process.run(process.request("rm", ["-rf", output]).with_working_directory(base)) {
+        ok(_) => {
+        }
+        error(failure) => {
+            return ["aot publish: cannot clean {output}: {failure.kind}"]
+        }
+    }
+    let arguments = [
+        "src/Mailbell.App/Mailbell.App.csproj",
+        "-c", "Release",
+        "-r", "linux-x64",
+        "-m:1",
+        "-p:DebugType=none",
+        "-o", output,
+    ]
+    match process.run(process.request("dotnet", ["publish"] + arguments).with_working_directory(base).with_environment(repo.tool_environment())) {
+        ok(completed) => {
+            let mutable ilc = 0
+            for line in completed.standard_output.split("\n") {
+                if line.contains("ILC: ") {
+                    ilc += 1
+                }
+            }
+            if completed.exit_code == 0 and ilc == 0 {
+                return []
+            }
+            return ["aot publish: exit {completed.exit_code}, {ilc} ILC lines"]
+        }
+        error(failure) => {
+            return ["aot publish: {failure.kind}: {failure.message}"]
+        }
+    }
+}
+
+function self_test(directory: string) -> list<string> {
+    match process.run(process.request("./mailbell", ["--self-test"]).with_working_directory(directory.to_path()).with_environment(repo.tool_environment())) {
+        ok(completed) => {
+            if completed.exit_code == 0 and completed.standard_output.contains("SELF-TEST PASS") {
+                return []
+            }
+            return ["aot self-test: exit {completed.exit_code}: {completed.standard_error.trim_whitespace()}"]
+        }
+        error(failure) => {
+            return ["aot self-test: {failure.kind}: {failure.message}"]
+        }
+    }
+}
+
+function response_file(base: path) -> list<string> {
+    let relative = "src/Mailbell.App/obj/Release/net10.0/linux-x64/native/mailbell.ilc.rsp"
+    let content = repo.read_text(base, relative)
+    if content == "" {
+        return ["aot response: missing {relative}"]
+    }
+    if not content.contains("--instruction-set:x86-64-v3") {
+        return ["aot response: {relative} lacks --instruction-set:x86-64-v3"]
+    }
+    return []
+}
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    let directory = repo.temp_root() + "/opencode/" + base.base_name() + "/aot/app"
+    let publish_problems = publish(base, directory, options)
+    if publish_problems.length() > 0 {
+        return publish_problems
+    }
+    let mutable problems: list<string> = []
+    for problem in self_test(directory) {
+        problems.append(problem)
+    }
+    for problem in response_file(base) {
+        problems.append(problem)
+    }
+    return problems
+}

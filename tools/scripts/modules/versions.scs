@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+public function is_release_version(text: string) -> boolean {
+    let parts = text.split(".")
+    if parts.length() != 3 {
+        return false
+    }
+    for part in parts {
+        let number = part.parse_integer().value_or(-1)
+        if number < 0 or "{number}" != part {
+            return false
+        }
+    }
+    return true
+}

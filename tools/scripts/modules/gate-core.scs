@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import "./core-dependency.scs" as dependency
+
+public function check(base: path, options: map<string, string>) -> list<string> {
+    let pin = dependency.read_pin(base, "CORE_VERSION")
+    let commit = dependency.read_pin(base, "CORE_COMMIT")
+    if pin == "" or commit.length() != 40 {
+        return ["core pin: CORE_VERSION or CORE_COMMIT is missing"]
+    }
+    match dependency.ensure(base, pin, commit, false) {
+        ok(_) => {
+            return []
+        }
+        error(reason) => {
+            return ["core pin: {reason}"]
+        }
+    }
+}

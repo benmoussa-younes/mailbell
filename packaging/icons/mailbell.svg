@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Mailbell">
+  <!--
+    SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+    SPDX-License-Identifier: GPL-3.0-or-later
+
+    The product icon in the Verdant Signal palette: deep accent tile, paper
+    envelope, ink fold and a mint notification dot. It is geometric on purpose:
+    no font and no raster.
+  -->
+  <rect width="512" height="512" rx="112" fill="#047857"/>
+  <rect x="88" y="148" width="336" height="224" rx="28" fill="#f7f8f6"/>
+  <path d="M96 176 L256 292 L416 176" fill="none" stroke="#14201c" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="410" cy="116" r="46" fill="#041f16"/>
+  <circle cx="410" cy="116" r="22" fill="#6ee7b7"/>
+</svg>

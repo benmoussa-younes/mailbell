@@ -1,0 +1,7 @@
+packaging/mailbell.desktop usr/share/applications
+packaging/icons/mailbell.svg usr/share/icons/hicolor/scalable/apps
+NOTICE usr/share/doc/mailbell
+THIRD-PARTY usr/share/doc/mailbell
+LICENSES/GPL-3.0-or-later.txt usr/share/doc/mailbell
+LICENSES/CC-BY-SA-4.0.txt usr/share/doc/mailbell
+LICENSES/LGPL-3.0-or-later.txt usr/share/doc/mailbell
