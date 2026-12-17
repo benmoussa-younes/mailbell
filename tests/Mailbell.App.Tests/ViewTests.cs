@@ -507,6 +507,19 @@ public sealed class ViewTests
             Assert.True(row.IsDeleted);
             Assert.False(row.IsUnread);
             Assert.Contains("hidden", AutomationProperties.GetName(row), StringComparison.Ordinal);
+            var dimmed = Assert.IsType<Grid>(row.Content);
+            Assert.Equal(0.55, dimmed.Opacity, 6);
+
+            var visible = new MessageRowView(new MailMessageItem(
+                "id",
+                "System mail",
+                "root@example.test",
+                "subject",
+                "preview",
+                "2026-01-01 10:00",
+                true));
+            var full = Assert.IsType<Grid>(visible.Content);
+            Assert.Equal(1.0, full.Opacity, 6);
         });
     }
 

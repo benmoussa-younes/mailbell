@@ -138,8 +138,8 @@ busy flag, error text and `ShowDeleted`.
 
 - Scanning and reading run on a worker via `Task.Run`; the presenter resumes on
   the UI thread (`ConfigureAwait(true)`). One operation gate serialises
-  refresh, select, mark-unread and mark-all-read; a poll skips when the gate is
-  held. A selection generation check discards a read result that arrives after
+  refresh, select, mark-read, mark-unread, delete, restore, mark-all-read and
+  the show-hidden toggle; a poll skips when the gate is held. A selection generation check discards a read result that arrives after
   the selection changed, and the snapshot never shows a reader whose id differs
   from the selected message.
 - The shell polls the presenter every five seconds while the window is open;
