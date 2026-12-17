@@ -130,8 +130,8 @@ internal sealed class ShellWindow : IAsyncDisposable
     {
         try
         {
-            await _presenter.InitializeAsync().ConfigureAwait(true);
-            await _presenter.ActivateAsync().ConfigureAwait(true);
+            await _presenter.InitializeAsync(_lifetime.Token).ConfigureAwait(true);
+            await _presenter.ActivateAsync(_lifetime.Token).ConfigureAwait(true);
         }
         catch (Exception exception)
         {

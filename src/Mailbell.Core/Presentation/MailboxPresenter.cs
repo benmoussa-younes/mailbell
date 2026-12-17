@@ -90,8 +90,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public MailboxScan? LastScan => _scan;
 
-    protected override ValueTask OnInitializeAsync(CancellationToken cancellationToken) =>
-        new(RefreshCoreAsync(notify: true, wait: true, cancellationToken));
+    protected override async ValueTask OnInitializeAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        await RefreshCoreAsync(notify: true, wait: true, linked.Token).ConfigureAwait(true);
+    }
 
     public async Task RefreshAsync()
     {
@@ -152,9 +155,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             return;
         }
 
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var result = await Task.Run(
                 () =>
                 {
@@ -162,6 +165,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                     return _service.Scan(sources);
                 },
                 cancellationToken).ConfigureAwait(true);
+
+            if (_disposed)
+            {
+                return;
+            }
 
             if (!result.TryGetValue(out var scan))
             {
@@ -192,7 +200,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 CultureInfo.InvariantCulture,
                 $"Last scan {scan.ScannedAt.ToLocalTime():HH:mm:ss}");
             Publish();
-            if (notify && scan.NewMessages.Count > 0)
+            if (notify && !_disposed && scan.NewMessages.Count > 0)
             {
                 await NotifyAsync(scan.NewMessages, cancellationToken).ConfigureAwait(true);
             }
@@ -248,9 +256,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
             if (summary is null)
             {
@@ -296,9 +304,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
             if (summary is null || summary.IsDeleted)
             {
@@ -323,9 +331,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
             if (summary is null || summary.IsDeleted)
             {
@@ -364,9 +372,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
             if (summary is null || !summary.IsDeleted)
             {
@@ -455,9 +463,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
             if (summary is null)
             {
@@ -482,9 +490,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
-        SetBusy(true);
         try
         {
+            SetBusy(true);
             if (_scan is null)
             {
                 return;
@@ -572,7 +580,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     private async Task NotifyAsync(IReadOnlyList<MailMessageSummary> newMessages, CancellationToken cancellationToken)
     {
-        if (_notifier is null || newMessages.Count == 0)
+        if (_disposed || _notifier is null || newMessages.Count == 0)
         {
             return;
         }
