@@ -77,11 +77,18 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
             var state = JsonSerializer.Deserialize(
                 buffer.AsSpan(0, total),
                 MailStateJsonContext.Default.MailState);
-            return state is null
-                ? Result<MailState>.Failure(new CoreError(
+            if (state is null)
+            {
+                return Result<MailState>.Failure(new CoreError(
                     MailboxErrorCodes.StateUnreadable,
-                    "The state file is empty."))
-                : Result<MailState>.Success(state);
+                    "The state file is empty."));
+            }
+
+            return state.HasValidLists()
+                ? Result<MailState>.Success(state)
+                : Result<MailState>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnreadable,
+                    "The state file could not be parsed."));
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or JsonException)

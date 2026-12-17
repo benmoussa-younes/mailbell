@@ -19,6 +19,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     private readonly INotifier? _notifier;
     private readonly IApplicationLogger? _logger;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Action _detach;
+    private bool _disposed;
     private MailboxScan? _scan;
     private string? _selectedSourcePath;
     private string? _selectedMessageId;
@@ -49,16 +52,40 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         _notifier = notifier;
         _logger = logger;
 
-        view.RefreshRequested += () => Observe(RefreshAsync());
-        view.SourceSelected += path => Observe(SelectSourceAsync(path));
-        view.MessageSelected += id => Observe(SelectMessageAsync(id));
-        view.SearchChanged += text => SearchChanged(text);
-        view.MarkReadRequested += id => Observe(MarkReadAsync(id));
-        view.MarkUnreadRequested += id => Observe(MarkUnreadAsync(id));
-        view.DeleteRequested += id => Observe(DeleteAsync(id));
-        view.RestoreRequested += id => Observe(RestoreAsync(id));
-        view.MarkAllReadRequested += () => Observe(MarkAllReadAsync());
-        view.ShowDeletedToggled += () => Observe(ToggleShowDeletedAsync());
+        Action onRefresh = () => Observe(RefreshAsync());
+        Action<string?> onSourceSelected = path => Observe(SelectSourceAsync(path));
+        Action<string?> onMessageSelected = id => Observe(SelectMessageAsync(id));
+        Action<string> onSearchChanged = SearchChanged;
+        Action<string> onMarkRead = id => Observe(MarkReadAsync(id));
+        Action<string> onMarkUnread = id => Observe(MarkUnreadAsync(id));
+        Action<string> onDelete = id => Observe(DeleteAsync(id));
+        Action<string> onRestore = id => Observe(RestoreAsync(id));
+        Action onMarkAllRead = () => Observe(MarkAllReadAsync());
+        Action onShowDeletedToggled = () => Observe(ToggleShowDeletedAsync());
+
+        view.RefreshRequested += onRefresh;
+        view.SourceSelected += onSourceSelected;
+        view.MessageSelected += onMessageSelected;
+        view.SearchChanged += onSearchChanged;
+        view.MarkReadRequested += onMarkRead;
+        view.MarkUnreadRequested += onMarkUnread;
+        view.DeleteRequested += onDelete;
+        view.RestoreRequested += onRestore;
+        view.MarkAllReadRequested += onMarkAllRead;
+        view.ShowDeletedToggled += onShowDeletedToggled;
+        _detach = () =>
+        {
+            view.RefreshRequested -= onRefresh;
+            view.SourceSelected -= onSourceSelected;
+            view.MessageSelected -= onMessageSelected;
+            view.SearchChanged -= onSearchChanged;
+            view.MarkReadRequested -= onMarkRead;
+            view.MarkUnreadRequested -= onMarkUnread;
+            view.DeleteRequested -= onDelete;
+            view.RestoreRequested -= onRestore;
+            view.MarkAllReadRequested -= onMarkAllRead;
+            view.ShowDeletedToggled -= onShowDeletedToggled;
+        };
     }
 
     public MailboxScan? LastScan => _scan;
@@ -67,10 +94,21 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         new(RefreshCoreAsync(notify: true, wait: true, cancellationToken));
 
     public async Task RefreshAsync() =>
-        await RefreshCoreAsync(notify: true, wait: true, CancellationToken.None).ConfigureAwait(true);
+        await RefreshCoreAsync(notify: true, wait: true, _lifetime.Token).ConfigureAwait(true);
 
     public async Task PollAsync() =>
-        await RefreshCoreAsync(notify: true, wait: false, CancellationToken.None).ConfigureAwait(true);
+        await RefreshCoreAsync(notify: true, wait: false, _lifetime.Token).ConfigureAwait(true);
+
+    protected override async ValueTask OnDisposeAsync()
+    {
+        _disposed = true;
+        _detach();
+        _lifetime.Cancel();
+        await _operationGate.WaitAsync().ConfigureAwait(true);
+        _operationGate.Release();
+        _operationGate.Dispose();
+        _lifetime.Dispose();
+    }
 
     private async Task RefreshCoreAsync(bool notify, bool wait, CancellationToken cancellationToken)
     {
@@ -168,7 +206,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             return;
         }
 
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -182,7 +220,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             _error = null;
             if (!summary.IsDeleted)
             {
-                UpdateReadState(summary, isRead: true);
+                await UpdateReadStateAsync(summary, isRead: true).ConfigureAwait(true);
             }
 
             var result = await Task.Run(() => _service.ReadMessage(summary.SourcePath, messageId)).ConfigureAwait(true);
@@ -211,7 +249,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task MarkReadAsync(string messageId)
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -221,7 +259,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 return;
             }
 
-            UpdateReadState(summary, isRead: true);
+            await UpdateReadStateAsync(summary, isRead: true).ConfigureAwait(true);
             Publish();
         }
         finally
@@ -233,7 +271,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task DeleteAsync(string messageId)
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -269,7 +307,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task RestoreAsync(string messageId)
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -299,7 +337,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task ToggleShowDeletedAsync()
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         try
         {
             _showDeleted = !_showDeleted;
@@ -350,7 +388,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task MarkUnreadAsync(string messageId)
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -360,7 +398,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 return;
             }
 
-            UpdateReadState(summary, isRead: false);
+            await UpdateReadStateAsync(summary, isRead: false).ConfigureAwait(true);
             Publish();
         }
         finally
@@ -372,7 +410,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task MarkAllReadAsync()
     {
-        await _operationGate.WaitAsync().ConfigureAwait(true);
+        await _operationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
         SetBusy(true);
         try
         {
@@ -415,14 +453,19 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
     }
 
-    private void UpdateReadState(MailMessageSummary summary, bool isRead)
+    private async Task UpdateReadStateAsync(MailMessageSummary summary, bool isRead)
     {
         if (summary.IsRead == isRead)
         {
             return;
         }
 
-        var result = _service.MarkRead(summary.Id, isRead);
+        var result = await Task.Run(() => _service.MarkRead(summary.Id, isRead)).ConfigureAwait(true);
+        if (_disposed)
+        {
+            return;
+        }
+
         if (result.TryGetError(out var error))
         {
             ShowError(error.Message);
@@ -615,6 +658,11 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     private void ShowError(string message)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _error = message;
         _logger?.Log(LogLevel.Warning, string.Concat("mailbox: ", message));
         View.SetError(message);
@@ -631,8 +679,16 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         {
             await operation.ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception exception)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _logger?.Log(LogLevel.Error, string.Concat("mailbox: ", exception.GetType().Name));
             ShowError("The operation failed unexpectedly.");
             Publish();

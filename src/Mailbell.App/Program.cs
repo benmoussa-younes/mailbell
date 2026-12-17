@@ -148,6 +148,9 @@ internal static class Program
         }
     }
 
+    internal static string SingleInstanceSocketPath(string runtimeDirectory) =>
+        Path.Combine(runtimeDirectory, Vendor, string.Concat(Application, ".socket"));
+
     internal static string? EnsureRuntimeDirectory()
     {
         if (Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { Length: > 0 } existing)

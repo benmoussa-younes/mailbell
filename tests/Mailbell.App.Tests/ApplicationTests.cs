@@ -60,6 +60,16 @@ public sealed class ApplicationTests
     }
 
     [Fact]
+    public void The_single_instance_socket_uses_the_vendor_directory()
+    {
+        var runtime = Path.Combine(Path.GetTempPath(), "mailbell-runtime");
+
+        var path = Program.SingleInstanceSocketPath(runtime);
+
+        Assert.Equal(Path.Combine(runtime, "benmoussa", "mailbell.socket"), path);
+    }
+
+    [Fact]
     public void An_existing_runtime_directory_is_kept()
     {
         var root = Path.Combine(Path.GetTempPath(), "mailbell-existing-" + Guid.NewGuid().ToString("N"));
