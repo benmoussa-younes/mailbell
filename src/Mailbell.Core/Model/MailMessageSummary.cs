@@ -14,4 +14,5 @@ public sealed record MailMessageSummary(
     DateTimeOffset? Date,
     string Preview,
     int SizeBytes,
-    bool IsRead);
+    bool IsRead,
+    bool IsDeleted = false);

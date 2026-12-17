@@ -76,6 +76,9 @@ internal sealed class MemoryStateStore : IMailboxStateStore
 
     internal string? CorruptContent { get; set; }
 
+    internal void SetState(MailState state) =>
+        _content = JsonSerializer.SerializeToUtf8Bytes(state, MailStateJsonContext.Default.MailState);
+
     public Result<MailState> Load()
     {
         if (FailLoad)

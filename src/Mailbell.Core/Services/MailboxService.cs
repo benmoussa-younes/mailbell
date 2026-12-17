@@ -25,6 +25,7 @@ public sealed class MailboxService
     private MailState? _state;
     private HashSet<string>? _known;
     private HashSet<string>? _read;
+    private HashSet<string>? _deleted;
     private string? _stateWarning;
 
     public MailboxService(
@@ -92,8 +93,9 @@ public sealed class MailboxService
                 var parsed = MboxMessageParser.Parse(source.Path, raw, span);
                 var messageId = NextIdentity(source.Path, parsed, occurrences);
                 var isRead = _read!.Contains(messageId);
+                var isDeleted = _deleted!.Contains(messageId);
                 messageCount++;
-                if (!isRead)
+                if (!isRead && !isDeleted)
                 {
                     unread++;
                 }
@@ -109,7 +111,8 @@ public sealed class MailboxService
                     parsed.Date,
                     MailPreview.Summarize(parsed.Body),
                     parsed.SizeBytes,
-                    isRead));
+                    isRead,
+                    isDeleted));
             }
 
             sourceInfos.Add(new MailboxSourceInfo(source.Name, source.Path, true, messageCount, unread, firstError));
@@ -131,7 +134,7 @@ public sealed class MailboxService
         {
             foreach (var message in ordered)
             {
-                if (!_known!.Contains(message.Id) && !message.IsRead)
+                if (!_known!.Contains(message.Id) && !message.IsRead && !message.IsDeleted)
                 {
                     newMessages.Add(message);
                 }
@@ -153,6 +156,7 @@ public sealed class MailboxService
             var present = ordered.Select(static message => message.Id).ToHashSet(StringComparer.Ordinal);
             _known!.RemoveWhere(id => !present.Contains(id));
             _read!.RemoveWhere(id => !present.Contains(id));
+            _deleted!.RemoveWhere(id => !present.Contains(id));
         }
 
         if (_stateWarning is not null)
@@ -285,6 +289,53 @@ public sealed class MailboxService
         }
     }
 
+    public Result<bool> Delete(string messageId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+        lock (_gate)
+        {
+            EnsureState();
+            _known!.Add(messageId);
+            if (!_deleted!.Add(messageId))
+            {
+                return Result<bool>.Success(false);
+            }
+
+            var saved = SaveState();
+            if (saved.TryGetError(out var error))
+            {
+                _deleted.Remove(messageId);
+                return Result<bool>.Failure(error);
+            }
+
+            return Result<bool>.Success(true);
+        }
+    }
+
+    public Result<bool> Restore(string messageId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+
+        lock (_gate)
+        {
+            EnsureState();
+            if (!_deleted!.Remove(messageId))
+            {
+                return Result<bool>.Success(false);
+            }
+
+            var saved = SaveState();
+            if (saved.TryGetError(out var error))
+            {
+                _deleted.Add(messageId);
+                return Result<bool>.Failure(error);
+            }
+
+            return Result<bool>.Success(true);
+        }
+    }
+
     private void EnsureState()
     {
         if (_state is not null)
@@ -304,12 +355,14 @@ public sealed class MailboxService
         }
         _known = new HashSet<string>(_state.KnownIds, StringComparer.Ordinal);
         _read = new HashSet<string>(_state.ReadIds, StringComparer.Ordinal);
+        _deleted = new HashSet<string>(_state.DeletedIds, StringComparer.Ordinal);
     }
 
     private Result<bool> SaveState()
     {
         _state!.KnownIds = [.. _known!];
         _state.ReadIds = [.. _read!];
+        _state.DeletedIds = [.. _deleted!];
         return _stateStore.Save(_state);
     }
 

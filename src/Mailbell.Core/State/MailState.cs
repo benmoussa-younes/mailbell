@@ -10,4 +10,6 @@ public sealed class MailState
     public List<string> KnownIds { get; set; } = [];
 
     public List<string> ReadIds { get; set; } = [];
+
+    public List<string> DeletedIds { get; set; } = [];
 }
