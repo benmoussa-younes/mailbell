@@ -25,10 +25,6 @@ plain text.
   `mailbell --self-test`.
 - **Small footprint**: .NET 10 Native AOT binary, no runtime, no web engine.
 
-Documentation: [specification](docs/specification.md),
-[architecture](docs/architecture.md), [user experience](docs/ux.md) and
-[design](docs/design.md).
-
 ## Get started
 
 Requirements: Debian 13 (trixie) or 14 (forky), x86-64-v3 processor (Haswell,
@@ -70,4 +66,4 @@ lives in `$XDG_STATE_HOME/benmoussa/mailbell/state.json`.
 ## Who maintains it
 
 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com> maintains Mailbell. The
-product is at version 0.2.0 on Core v0.4.2.
+product is at version 0.2.0 on Core v0.5.0.

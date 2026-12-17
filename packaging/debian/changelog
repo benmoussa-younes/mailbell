@@ -1,5 +1,6 @@
 mailbell (0.2.0-1) unstable; urgency=medium
 
+  * Core v0.5.0 shared Verdant Signal theme; product keeps its toolbar glyphs.
   * Grouped glyph toolbar with mark read, mark unread, hide, restore, mark
     all read and show hidden messages actions.
   * Logical hide in state.json with restore; the mbox is never written.
