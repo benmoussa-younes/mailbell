@@ -198,6 +198,7 @@ for relative in [
     "usr/share/icons/hicolor/scalable/apps",
     "usr/share/doc/mailbell",
     "usr/share/man/man1",
+    "usr/share/lintian/overrides",
 ] {
     make_directories(package_root / relative, "mkdir {relative}")
 }
@@ -233,6 +234,7 @@ for name in ["NOTICE", "THIRD-PARTY", "SECURITY.md", "LICENSES/GPL-3.0-or-later.
     copy_file(source = repo / name, destination = documents / (repo / name).base_name(), label = "copy {name}")
 }
 copy_file(source = repo / "packaging/debian/copyright", destination = documents / "copyright", label = "copy copyright")
+copy_file(source = repo / "packaging/debian/mailbell.lintian-overrides", destination = package_root / "usr/share/lintian/overrides/mailbell", label = "copy lintian overrides")
 
 match process.pipeline_to_file_overwrite(
     [process.request("gzip", ["-9", "-n", "-c", (repo / "packaging/debian/mailbell.1").to_string()])],

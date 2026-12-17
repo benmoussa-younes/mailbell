@@ -82,10 +82,23 @@ public function findings(base: path) -> list<string> {
         "packaging/icons/mailbell.svg",
         "packaging/debian/copyright",
         "packaging/debian/mailbell.1",
+        "packaging/debian/mailbell.lintian-overrides",
     ] {
         if not repo.exists(base, surface) {
             problems.append("missing {surface}")
         }
+    }
+    let overrides = repo.read_text(base, "packaging/debian/mailbell.lintian-overrides")
+    for library in ["freetype", "libjpeg", "libpng"] {
+        if not overrides.contains("mailbell: embedded-library {library} [usr/lib/mailbell/libSkiaSharp.so]") {
+            problems.append("packaging/debian/mailbell.lintian-overrides: missing {library} override")
+        }
+    }
+    if not build_script.contains("usr/share/lintian/overrides") {
+        problems.append("packaging/build-deb.scs: no usr/share/lintian/overrides directory")
+    }
+    if not build_script.contains("packaging/debian/mailbell.lintian-overrides") {
+        problems.append("packaging/build-deb.scs: no lintian overrides copy")
     }
     if not rules.contains("usr/lib/mailbell") {
         problems.append("packaging/debian/rules: no usr/lib/mailbell install prefix")
