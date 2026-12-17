@@ -81,6 +81,49 @@ public sealed class IntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Hiding_a_message_persists_in_state_and_never_rewrites_the_mbox()
+    {
+        var home = Path.Combine(_root, "home");
+        Directory.CreateDirectory(home);
+        var spool = Path.Combine(home, "mbox");
+        var message = Sample("first", "body one", "Thu, 01 Jan 2026 10:00:00 +0000");
+        File.WriteAllText(spool, message);
+        var statePath = Path.Combine(_root, "state", "state.json");
+        var files = new LinuxMailboxFileSystem(new LinuxFileSystemAdapter());
+        JsonMailStateStore CreateStore() => new(
+            statePath,
+            new LinuxAtomicFileWriterFactory(),
+            new LinuxFileSystemAdapter());
+        var view = new FakeMailboxView();
+        var presenter = new MailboxPresenter(view, new MailboxService(files, CreateStore()), home, "test");
+        await presenter.InitializeAsync();
+        var id = Assert.Single(view.LastSnapshot!.Messages).Id;
+        await presenter.SelectMessageAsync(id);
+
+        await presenter.DeleteAsync(id);
+
+        Assert.Equal(message, File.ReadAllText(spool));
+        Assert.Empty(view.LastSnapshot!.Messages);
+        Assert.Contains(id, File.ReadAllText(statePath), StringComparison.Ordinal);
+
+        var reloadedView = new FakeMailboxView();
+        var reloaded = new MailboxPresenter(
+            reloadedView,
+            new MailboxService(files, CreateStore()),
+            home,
+            "test");
+        await reloaded.InitializeAsync();
+        Assert.Empty(reloadedView.LastSnapshot!.Messages);
+
+        await reloaded.ToggleShowDeletedAsync();
+        var hidden = Assert.Single(reloadedView.LastSnapshot!.Messages);
+        Assert.True(hidden.IsDeleted);
+        await reloaded.RestoreAsync(id);
+        Assert.False(reloadedView.LastSnapshot!.Messages[0].IsDeleted);
+        Assert.Equal(message, File.ReadAllText(spool));
+    }
+
+    [Fact]
     public async Task A_symlinked_default_source_is_reported_as_refused()
     {
         var home = Path.Combine(_root, "home");
