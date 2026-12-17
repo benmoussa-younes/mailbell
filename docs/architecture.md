@@ -107,9 +107,10 @@ busy flag, error text and `ShowDeleted`.
 - `CompositionRoot` owns the object graph: Linux file system, atomic state
   store, desktop notifier, source discovery, service and presenter.
 - `MailbellView` is the Avalonia `UserControl` that implements `IMailboxView`.
-  It builds a three-region layout (source sidebar, message list, reader pane)
-  and the header glyph toolbar whose enabled state follows the snapshot;
-  `ReaderPane` is display-only.
+  It builds a three-region layout (source sidebar, message column with the
+  search field above the list, reader pane), a `GridSplitter` that resizes the
+  message column, and the header glyph toolbar whose enabled state follows the
+  snapshot; `ReaderPane` is display-only.
 - `ShellWindow` owns the `CoreWindow`, application menu, about box, placement,
   five-second refresh loop and shutdown coordination.
 - `DesktopNotifier` implements the `INotifier` port over the session bus
