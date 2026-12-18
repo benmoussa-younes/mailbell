@@ -190,7 +190,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
         _messageEmpty = new EmptyState();
         _messageEmpty.Configure(
             "No local mail",
-            "Mailbell found no readable mbox in the default sources.",
+            "Mail Bell found no readable mbox in the default sources.",
             string.Empty);
 
         var messageRegion = new Grid();
@@ -398,7 +398,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
                 {
                     _messageEmpty.Configure(
                         "No local mail",
-                        "Mailbell looked for /var/mail, ~/Mail, ~/mail, ~/mbox and ~/Mailbox.",
+                        "Mail Bell looked for /var/mail, ~/Mail, ~/mail, ~/mbox and ~/Mailbox.",
                         string.Empty);
                 }
             }

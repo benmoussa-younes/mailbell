@@ -11,7 +11,7 @@ internal sealed class DesktopSystemNotifier : ISystemNotifier
 {
     private readonly DesktopNotifier _inner;
 
-    internal DesktopSystemNotifier(IApplicationLogger? logger = null, string applicationName = "Mailbell")
+    internal DesktopSystemNotifier(IApplicationLogger? logger = null, string applicationName = "Mail Bell")
     {
         _inner = new DesktopNotifier(logger: logger, applicationName: applicationName);
         ApplicationName = applicationName;

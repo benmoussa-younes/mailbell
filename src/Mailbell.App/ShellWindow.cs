@@ -39,6 +39,7 @@ internal sealed class ShellWindow : IAsyncDisposable
     private readonly AppearanceService _appearance;
     private int _shutdownStarted;
     private int _disposed;
+    private int _windowClosed;
 
     internal ShellWindow(CoreHost host, CompositionRoot root)
     {
@@ -112,7 +113,11 @@ internal sealed class ShellWindow : IAsyncDisposable
         Window.Navigation.Push(Program.DisplayName, string.Empty, _content);
         Window.Opened += (_, _) => _ = InitializeAsync();
         Window.QuitRequested += ShutdownAsync;
-        Window.Closed += (_, _) => _ = DisposeAsync().AsTask();
+        Window.Closed += (_, _) =>
+        {
+            Volatile.Write(ref _windowClosed, 1);
+            _ = ShutdownAsync().AsTask();
+        };
     }
 
     internal CoreWindow Window { get; }
@@ -127,6 +132,11 @@ internal sealed class ShellWindow : IAsyncDisposable
 
     internal void Show()
     {
+        if (Volatile.Read(ref _windowClosed) != 0 || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         Window.ShowWindow();
         Window.Activate();
     }

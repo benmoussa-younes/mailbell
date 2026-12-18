@@ -28,6 +28,8 @@ override_dh_auto_test:
 override_dh_auto_install:
 	dotnet publish $(APP) -c Release -r $(RID) --self-contained -o $(PREFIX)
 	find $(PREFIX) -type f \( -name '*.dbg' -o -name '*.pdb' -o -name '*.xml' \) -delete
+	install -d debian/$(PKG)/usr/bin
+	ln -sf ../lib/mailbell/mailbell debian/$(PKG)/usr/bin/mailbell
 	chmod -R a+rX debian/$(PKG)/usr
 
 override_dh_auto_clean:

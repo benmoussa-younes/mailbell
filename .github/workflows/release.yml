@@ -176,7 +176,7 @@ jobs:
           else
             gh release create "$TAG" \
               --verify-tag \
-              --title "Mailbell ${TAG}" \
+              --title "Mail Bell ${TAG}" \
               --notes-file release-notes.md \
               artifacts/*
           fi

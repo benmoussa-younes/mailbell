@@ -9,7 +9,7 @@ the expected impact. You will receive an acknowledgement within seven days.
 
 ## Scope
 
-Mailbell runs unprivileged as the local user. It parses untrusted local mbox
+Mail Bell runs unprivileged as the local user. It parses untrusted local mbox
 content and reads local files on the user's behalf. In scope: parser memory or
 CPU exhaustion, path escape through a symbolic link or crafted source, HTML or
 attachment execution, state file permission or link attacks, and notification

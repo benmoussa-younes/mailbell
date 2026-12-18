@@ -204,7 +204,7 @@ match filesystem.write_file_overwrite("", log_target) {
 
 let lock_directory = match environment.get_variable("SCRIPTS_GATE_LOCK_DIRECTORY") {
     ok(value) => value
-    error(_) => "{repo.temp_root()}/mailbell/gate"
+    error(_) => "{repo.temp_root()}/mailbell/{base.base_name()}/gate"
 }
 if not repo.mkdir(base, lock_directory) {
     io.write_standard_error_line("gate: cannot create the lock directory `{lock_directory}`")

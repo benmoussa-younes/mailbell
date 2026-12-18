@@ -25,7 +25,7 @@ internal sealed class DesktopNotifier : INotifier
     private DBusConnection? _connection;
     private IDisposable? _subscription;
 
-    internal DesktopNotifier(string service = Service, IApplicationLogger? logger = null, string applicationName = "Mailbell")
+    internal DesktopNotifier(string service = Service, IApplicationLogger? logger = null, string applicationName = "Mail Bell")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);

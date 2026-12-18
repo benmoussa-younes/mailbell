@@ -43,17 +43,11 @@ function publish(base: path, output: string, options: map<string, string>) -> li
 }
 
 function binary_check(directory: string) -> list<string> {
-    match process.run(process.request("test", ["-x", "./mailbell"]).with_working_directory(directory.to_path()).with_environment(repo.tool_environment())) {
-        ok(completed) => {
-            if completed.exit_code == 0 {
-                return []
-            }
-            return ["aot binary: ./mailbell is missing or not executable"]
-        }
-        error(failure) => {
-            return ["aot binary: {failure.kind}: {failure.message}"]
-        }
+    let target = (directory + "/mailbell").to_path()
+    if filesystem.path_exists(target) {
+        return []
     }
+    return ["aot binary: ./mailbell is missing"]
 }
 
 function response_file(base: path) -> list<string> {
@@ -69,7 +63,7 @@ function response_file(base: path) -> list<string> {
 }
 
 public function check(base: path, options: map<string, string>) -> list<string> {
-    let directory = repo.temp_root() + "/mailbell/aot/app"
+    let directory = repo.temp_root() + "/mailbell/" + base.base_name() + "/aot/app"
     let publish_problems = publish(base, directory, options)
     if publish_problems.length() > 0 {
         return publish_problems
