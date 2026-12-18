@@ -20,6 +20,7 @@ internal sealed class ReaderPane : UserControl
     private readonly TextBlock _date;
     private readonly TextBlock _attachments;
     private readonly TextBox _body;
+    private readonly Button _back;
 
     internal ReaderPane()
     {
@@ -45,32 +46,38 @@ internal sealed class ReaderPane : UserControl
             TextWrapping = TextWrapping.Wrap,
             Classes = { "editor" },
             MinHeight = 200,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         AutomationProperties.SetName(_body, "Message body");
+
+        _back = new Button
+        {
+            Content = "Back",
+            Classes = { "flat" },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            IsVisible = false,
+        };
+        AutomationProperties.SetName(_back, "Back to messages");
+        _back.Click += (_, _) => BackRequested?.Invoke();
 
         var header = new StackPanel
         {
             Spacing = 4,
             Margin = new Thickness(0, 0, 0, 12),
-            Children = { _subject, _from, _to, _date, _attachments },
+            Children = { _back, _subject, _from, _to, _date, _attachments },
         };
 
         _content = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,*"),
             Margin = new Thickness(24),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             IsVisible = false,
         };
         Grid.SetRow(_body, 1);
         _content.Children.Add(header);
         _content.Children.Add(_body);
-
-        var frame = new Border
-        {
-            MaxWidth = 960,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = _content,
-        };
 
         _placeholder = new TextBlock
         {
@@ -81,12 +88,18 @@ internal sealed class ReaderPane : UserControl
         };
 
         var root = new Grid();
-        root.Children.Add(frame);
+        root.Children.Add(_content);
         root.Children.Add(_placeholder);
         Content = root;
     }
 
-    internal double ContentMaxWidth => _content.Parent is Border border ? border.MaxWidth : 0;
+    internal bool ContentStretched => _content.HorizontalAlignment == HorizontalAlignment.Stretch;
+
+    internal Button BackButton => _back;
+
+    internal event Action? BackRequested;
+
+    internal void SetBackVisible(bool visible) => _back.IsVisible = visible;
 
     internal bool HasReader => _content.IsVisible;
 

@@ -243,6 +243,40 @@ public sealed class MailboxService
         }
     }
 
+    public bool MatchesBody(string sourcePath, string messageId, string term)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        ArgumentNullException.ThrowIfNull(term);
+
+        lock (_gate)
+        {
+            var read = _fileSystem.ReadAllBytes(sourcePath, MaxSourceBytes);
+            if (!read.TryGetValue(out var data))
+            {
+                return false;
+            }
+
+            var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var raw in MboxReader.Enumerate(data))
+            {
+                if (raw.Length > MaxMessageBytes)
+                {
+                    continue;
+                }
+
+                var parsed = MboxMessageParser.Parse(sourcePath, raw, data.AsSpan(raw.Offset, raw.Length));
+                var candidateId = NextIdentity(sourcePath, parsed, occurrences);
+                if (string.Equals(candidateId, messageId, StringComparison.Ordinal))
+                {
+                    return parsed.Body.Contains(term, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            return false;
+        }
+    }
+
     public Result<bool> MarkRead(string messageId, bool isRead)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
@@ -346,6 +380,63 @@ public sealed class MailboxService
             }
 
             return Result<int>.Success(count);
+        }
+    }
+
+    public Result<int> MarkAllUnread(IEnumerable<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
+
+        lock (_gate)
+        {
+            EnsureState();
+            var removed = new List<string>();
+            var addedKnown = new List<string>();
+            foreach (var messageId in messageIds)
+            {
+                if (string.IsNullOrWhiteSpace(messageId))
+                {
+                    continue;
+                }
+
+                if (_known!.Add(messageId))
+                {
+                    addedKnown.Add(messageId);
+                }
+
+                if (_read!.Remove(messageId))
+                {
+                    removed.Add(messageId);
+                }
+            }
+
+            if (removed.Count == 0)
+            {
+                foreach (var messageId in addedKnown)
+                {
+                    _known!.Remove(messageId);
+                }
+
+                return Result<int>.Success(0);
+            }
+
+            var saved = SaveState();
+            if (saved.TryGetError(out var error))
+            {
+                foreach (var messageId in removed)
+                {
+                    _read!.Add(messageId);
+                }
+
+                foreach (var messageId in addedKnown)
+                {
+                    _known!.Remove(messageId);
+                }
+
+                return Result<int>.Failure(error);
+            }
+
+            return Result<int>.Success(removed.Count);
         }
     }
 

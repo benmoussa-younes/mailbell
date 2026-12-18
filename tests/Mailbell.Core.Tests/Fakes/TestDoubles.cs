@@ -165,6 +165,8 @@ internal sealed class FakeMailboxView : IMailboxView
 
     public event Action? ShowDeletedToggled;
 
+    public event Action? UndoRequested;
+
     public void ShowSnapshot(MailboxViewSnapshot snapshot)
     {
         LastSnapshot = snapshot;
@@ -204,6 +206,8 @@ internal sealed class FakeMailboxView : IMailboxView
     internal void RaiseMarkAllRead() => MarkAllReadRequested?.Invoke();
 
     internal void RaiseShowDeletedToggled() => ShowDeletedToggled?.Invoke();
+
+    internal void RaiseUndo() => UndoRequested?.Invoke();
 }
 
 internal sealed class FixedTimeProvider : TimeProvider

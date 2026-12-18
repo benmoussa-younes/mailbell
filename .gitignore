@@ -2,6 +2,7 @@
 build-dependencies/
 
 # Build output
+aot/
 bin/
 obj/
 artifacts/
@@ -15,11 +16,10 @@ experiments/
 
 # Test and benchmark output
 *.binlog
+app.log
 TestResults/
 
-# Local agent and editor state.
-.opencode/
-.agents/
+# Local editor state.
 .vscode/
 .vs/
 .idea/

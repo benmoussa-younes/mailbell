@@ -11,12 +11,21 @@ internal sealed class DesktopSystemNotifier : ISystemNotifier
 {
     private readonly DesktopNotifier _inner;
 
-    internal DesktopSystemNotifier(IApplicationLogger? logger = null)
+    internal DesktopSystemNotifier(IApplicationLogger? logger = null, string applicationName = "Mailbell")
     {
-        _inner = new DesktopNotifier(logger: logger);
+        _inner = new DesktopNotifier(logger: logger, applicationName: applicationName);
+        ApplicationName = applicationName;
     }
 
+    internal string ApplicationName { get; }
+
     internal void AttachLogger(IApplicationLogger logger) => _inner.AttachLogger(logger);
+
+    internal event Action? Activated
+    {
+        add => _inner.Activated += value;
+        remove => _inner.Activated -= value;
+    }
 
     public ValueTask NotifyAsync(string title, string body, CancellationToken cancellationToken = default) =>
         new(_inner.NotifyAsync(title, body, cancellationToken));
@@ -30,6 +39,25 @@ internal sealed class HostNotifier : INotifier
     {
         ArgumentNullException.ThrowIfNull(inner);
         _inner = inner;
+    }
+
+    internal event Action? Activated
+    {
+        add
+        {
+            if (_inner is DesktopSystemNotifier desktop)
+            {
+                desktop.Activated += value;
+            }
+        }
+
+        remove
+        {
+            if (_inner is DesktopSystemNotifier desktop)
+            {
+                desktop.Activated -= value;
+            }
+        }
     }
 
     public Task NotifyAsync(string title, string body, CancellationToken cancellationToken = default) =>

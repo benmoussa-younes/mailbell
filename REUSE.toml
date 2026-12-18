@@ -8,7 +8,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # The documentation is CC BY-SA 4.0.
 [[annotations]]
-path = ["README.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "packaging/README.md"]
+path = ["README.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "packaging/README.md", "assets/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>"
 SPDX-License-Identifier = "CC-BY-SA-4.0"

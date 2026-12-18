@@ -32,8 +32,12 @@ public sealed class CompositionRoot
         FileSystem = fileSystem ?? new LinuxMailboxFileSystem(platformFiles);
         StateStore = stateStore ?? new JsonMailStateStore(
             host.Paths.StateFile("state.json"),
-            new LinuxAtomicFileWriterFactory(),
+            new HardenedAtomicFileWriterFactory(),
             platformFiles);
+        PreferencesStore = new JsonPreferencesStore(
+            host.Paths.ConfigFile("preferences.json"),
+            new HardenedAtomicFileWriterFactory());
+        Preferences = PreferencesStore.Load();
         if (host.Notifier is DesktopSystemNotifier desktopNotifier)
         {
             desktopNotifier.AttachLogger(host.Logger);
@@ -58,6 +62,10 @@ public sealed class CompositionRoot
     public IMailboxStateStore StateStore { get; }
 
     public INotifier Notifier { get; }
+
+    internal JsonPreferencesStore PreferencesStore { get; }
+
+    internal MailPreferences Preferences { get; }
 
     public MailboxService Service { get; }
 

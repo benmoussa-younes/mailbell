@@ -37,7 +37,7 @@ public function temp_root() -> string {
         error(_) => {
         }
     }
-    return "/srv/tmp"
+    return "/tmp"
 }
 
 public function tool_environment() -> map<string, string> {
@@ -187,7 +187,7 @@ public function log_path(root: path, override: string) -> path {
     if trimmed != "" {
         return trimmed.to_path()
     }
-    return temp_root().to_path() / "opencode" / root.base_name() / "logs" / "gate.log"
+    return temp_root().to_path() / "mailbell" / "logs" / "gate.log"
 }
 
 public function git_files(base: path) -> result<list<string>, string> {

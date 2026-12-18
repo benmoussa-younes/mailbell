@@ -181,8 +181,8 @@ public sealed class MailboxPresenterTests
         await presenter.RefreshAsync();
 
         var notification = Assert.Single(notifier.Notifications);
-        Assert.Equal("Mailbell", notification.Title);
-        Assert.Contains("1 new local message: second", notification.Body, StringComparison.Ordinal);
+        Assert.Equal("Mail Bell", notification.Title);
+        Assert.Contains("1 new local message in System mail: second", notification.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -558,6 +558,36 @@ public sealed class MailboxPresenterTests
         await presenter.MarkReadAsync(id).WaitAsync(TimeSpan.FromSeconds(5));
         var dispose = presenter.DisposeAsync().AsTask();
         await dispose.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Body_search_matches_text_beyond_the_preview()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "hidden needle body"));
+        await presenter.InitializeAsync();
+
+        presenter.SearchChanged("needle");
+        await Task.Delay(150);
+
+        Assert.Single(view.LastSnapshot!.Messages);
+    }
+
+    [Fact]
+    public async Task Undoing_a_hide_restores_the_message()
+    {
+        var (presenter, view, files, _, _) = Create();
+        files.SetFile(SourcePath, Samples.Message("root@example.test", "first", "body"));
+        await presenter.InitializeAsync();
+        var id = view.LastSnapshot!.Messages[0].Id;
+        await presenter.DeleteAsync(id);
+        Assert.NotNull(view.LastSnapshot!.UndoLabel);
+
+        await presenter.UndoAsync();
+
+        Assert.Single(view.LastSnapshot!.Messages);
+        Assert.False(view.LastSnapshot.Messages[0].IsDeleted);
+        Assert.Null(view.LastSnapshot.UndoLabel);
     }
 
     private sealed class BlockingMailboxFileSystem : IMailboxFileSystem

@@ -44,4 +44,5 @@ public sealed record MailboxViewSnapshot(
     string StatusText,
     string? Error,
     MailReaderModel? Reader,
-    bool ShowDeleted = false);
+    bool ShowDeleted = false,
+    string? UndoLabel = null);

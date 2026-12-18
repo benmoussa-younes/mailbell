@@ -15,16 +15,22 @@ internal sealed class DesktopNotifier : INotifier
     private const string Interface = "org.freedesktop.Notifications";
     private const string Signature = "susssasa{sv}i";
 
+    private static readonly string[] OpenActions = ["default", "Open"];
+
     private readonly string _service;
+    private readonly string _applicationName;
     private IApplicationLogger? _logger;
     private readonly object _sync = new();
     private Task<bool> _tail = Task.FromResult(true);
     private DBusConnection? _connection;
+    private IDisposable? _subscription;
 
-    internal DesktopNotifier(string service = Service, IApplicationLogger? logger = null)
+    internal DesktopNotifier(string service = Service, IApplicationLogger? logger = null, string applicationName = "Mailbell")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
+        ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
         _service = service;
+        _applicationName = applicationName;
         _logger = logger;
     }
 
@@ -59,12 +65,12 @@ internal sealed class DesktopNotifier : INotifier
 
             var writer = connection.GetMessageWriter();
             writer.WriteMethodCallHeader(_service, ObjectPath, Interface, "Notify", Signature, MessageFlags.None);
-            writer.WriteString("Mailbell");
+            writer.WriteString(_applicationName);
             writer.WriteUInt32(0);
             writer.WriteString(string.Empty);
             writer.WriteString(title);
             writer.WriteString(body);
-            writer.WriteArray(Array.Empty<string>());
+            writer.WriteArray(OpenActions);
             var hints = writer.WriteArrayStart(DBusType.DictEntry);
             writer.WriteArrayEnd(hints);
             writer.WriteInt32(-1);
@@ -98,6 +104,19 @@ internal sealed class DesktopNotifier : INotifier
         {
             await connection.ConnectAsync().ConfigureAwait(false);
             _connection = connection;
+            var rule = new MatchRule
+            {
+                Type = MessageType.Signal,
+                Interface = Interface,
+                Path = ObjectPath,
+                Member = "ActionInvoked",
+            };
+            _subscription = await connection.AddMatchAsync(
+                rule,
+                _ => Activated?.Invoke(),
+                emitOnCapturedContext: false,
+                ObserverFlags.None,
+                state: null).ConfigureAwait(false);
             return connection;
         }
         catch (Exception exception) when (exception is DBusExceptionBase or IOException or SocketException or InvalidOperationException)
@@ -108,8 +127,14 @@ internal sealed class DesktopNotifier : INotifier
         }
     }
 
+    internal event Action? Activated;
+
+    internal bool HasActivationSubscription => _subscription is not null;
+
     private void ResetConnection()
     {
+        _subscription?.Dispose();
+        _subscription = null;
         _connection?.Dispose();
         _connection = null;
     }

@@ -123,6 +123,8 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
 
     public event Action? ShowDeletedToggled;
 
+    public event Action? UndoRequested;
+
     public void ShowSnapshot(Mailbell.Core.Presentation.MailboxViewSnapshot snapshot) => LastSnapshot = snapshot;
 
     public void SetBusy(bool busy)
@@ -152,4 +154,6 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
     internal void RaiseMarkAllRead() => MarkAllReadRequested?.Invoke();
 
     internal void RaiseShowDeletedToggled() => ShowDeletedToggled?.Invoke();
+
+    internal void RaiseUndo() => UndoRequested?.Invoke();
 }

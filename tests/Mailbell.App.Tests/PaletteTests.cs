@@ -60,9 +60,8 @@ public sealed class PaletteTests
         var icon = File.ReadAllText(FindRepositoryFile("packaging/icons/mailbell.svg")).ToLowerInvariant();
 
         Assert.Contains("#047857", icon, StringComparison.Ordinal);
-        Assert.Contains("#f7f8f6", icon, StringComparison.Ordinal);
-        Assert.Contains("#14201c", icon, StringComparison.Ordinal);
-        Assert.Contains("#6ee7b7", icon, StringComparison.Ordinal);
+        Assert.Contains("#ffffff", icon, StringComparison.Ordinal);
+        Assert.Contains("#a7f3d0", icon, StringComparison.Ordinal);
         Assert.DoesNotContain("#10b981", icon, StringComparison.Ordinal);
     }
 
