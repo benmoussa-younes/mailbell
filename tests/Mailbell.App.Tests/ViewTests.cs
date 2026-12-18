@@ -24,7 +24,6 @@ public sealed class ViewTests
 
             view.ShowSnapshot(Snapshot());
 
-            Assert.Equal(2, view.SourceRows.Count);
             Assert.Equal(2, view.MessageRows.Count);
             Assert.Equal("2 unread \u00b7 2 total", view.UnreadText);
             Assert.True(view.MessageRows[0].IsUnread);
@@ -54,22 +53,6 @@ public sealed class ViewTests
     }
 
     [Fact]
-    public async Task Selecting_a_source_raises_the_source_event()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-            string? selected = "unset";
-            view.SourceSelected += path => selected = path;
-            view.ShowSnapshot(Snapshot());
-
-            view.SourceList.SelectedIndex = 1;
-
-            Assert.Equal("/var/mail/test", selected);
-        });
-    }
-
-    [Fact]
     public async Task Repeating_the_same_snapshot_does_not_raise_selection_events()
     {
         await HeadlessTestSession.RunAsync(() =>
@@ -86,33 +69,6 @@ public sealed class ViewTests
 
             Assert.Equal(0, sourceEvents);
             Assert.Equal(0, messageEvents);
-            Assert.Equal(2, view.SourceRows.Count);
-            Assert.Equal(2, view.MessageRows.Count);
-        });
-    }
-
-    [Fact]
-    public async Task Rebuilding_a_snapshot_after_selecting_a_source_does_not_throw()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-            view.ShowSnapshot(Snapshot());
-            view.SourceList.SelectedIndex = 1;
-
-            view.ShowSnapshot(new MailboxViewSnapshot(
-                Snapshot().Sources,
-                Snapshot().Messages,
-                "/var/mail/test",
-                null,
-                string.Empty,
-                2,
-                2,
-                "Last scan 12:00:00",
-                null,
-                null));
-
-            Assert.Equal(1, view.SourceList.SelectedIndex);
             Assert.Equal(2, view.MessageRows.Count);
         });
     }
@@ -203,19 +159,27 @@ public sealed class ViewTests
         await HeadlessTestSession.RunAsync(() =>
         {
             var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_400, Height = 760 };
+            try
+            {
+                window.Show();
+                view.ShowSnapshot(Snapshot(reader: new MailReaderModel(
+                    "first",
+                    "Security update",
+                    "root@example.test",
+                    "younes@example.test",
+                    "2026-01-01 10:00",
+                    "body",
+                    [],
+                    false)));
+                Dispatcher.UIThread.RunJobs();
 
-            Assert.Equal(960, view.Reader.ContentMaxWidth);
-        });
-    }
-
-    [Fact]
-    public async Task The_sidebar_uses_the_wider_source_column()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-
-            Assert.Equal(240, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+                Assert.True(view.Reader.ContentStretched);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 
@@ -277,54 +241,6 @@ public sealed class ViewTests
                 null));
             Assert.Equal("No matching messages", view.MessageEmpty.Heading);
 
-            view.ShowSnapshot(new MailboxViewSnapshot(
-                sources,
-                [],
-                "/var/mail/test",
-                null,
-                string.Empty,
-                0,
-                0,
-                "Last scan 12:00:00",
-                null,
-                null));
-            Assert.Equal("No messages in this source", view.MessageEmpty.Heading);
-        });
-    }
-
-    [Fact]
-    public async Task The_narrow_layout_hides_the_sidebar_and_shows_the_compact_source()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-            view.ShowSnapshot(Snapshot());
-
-            view.ApplyLayout(900);
-
-            Assert.False(view.IsSidebarVisible);
-            Assert.True(view.IsCompactSourceVisible);
-
-            view.ApplyLayout(1200);
-
-            Assert.True(view.IsSidebarVisible);
-            Assert.False(view.IsCompactSourceVisible);
-        });
-    }
-
-    [Fact]
-    public async Task The_compact_source_selector_raises_the_source_event()
-    {
-        await HeadlessTestSession.RunAsync(() =>
-        {
-            var view = new MailbellView();
-            string? selected = "unset";
-            view.SourceSelected += path => selected = path;
-            view.ShowSnapshot(Snapshot());
-
-            view.CompactSource.SelectedIndex = 1;
-
-            Assert.Equal("/var/mail/test", selected);
         });
     }
 
@@ -419,7 +335,7 @@ public sealed class ViewTests
                 Assert.NotNull(search);
                 Assert.NotNull(list);
                 Assert.True(search.Value.Y < list.Value.Y);
-                Assert.InRange(search.Value.X, 220, 585);
+                Assert.InRange(search.Value.X, 0, 500);
             }
             finally
             {
@@ -444,17 +360,17 @@ public sealed class ViewTests
                 var splitter = view.LayoutSplitter;
                 Assert.Equal(GridResizeDirection.Columns, splitter.ResizeDirection);
                 Assert.Equal(GridResizeBehavior.PreviousAndNext, splitter.ResizeBehavior);
-                Assert.Equal(2, Grid.GetColumn(splitter));
+                Assert.Equal(1, Grid.GetColumn(splitter));
                 Assert.True(splitter.IsVisible);
-                Assert.Equal(220, view.ContentGrid.ColumnDefinitions[1].MinWidth);
-                Assert.Equal(280, view.ContentGrid.ColumnDefinitions[3].MinWidth);
+                Assert.Equal(360, view.ContentGrid.ColumnDefinitions[0].MinWidth);
+                Assert.Equal(280, view.ContentGrid.ColumnDefinitions[2].MinWidth);
                 Assert.Equal("Resize message list", AutomationProperties.GetName(splitter));
 
-                view.ContentGrid.ColumnDefinitions[1].Width = new GridLength(420);
+                view.ContentGrid.ColumnDefinitions[0].Width = new GridLength(420);
                 view.ApplyLayout(900);
 
-                Assert.Equal(420, view.ContentGrid.ColumnDefinitions[1].Width.Value);
-                Assert.Equal(0, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+                Assert.Equal(420, view.ContentGrid.ColumnDefinitions[0].Width.Value);
+                Assert.Equal(5, view.ContentGrid.ColumnDefinitions[1].Width.Value);
             }
             finally
             {
@@ -492,7 +408,6 @@ public sealed class ViewTests
 
             Assert.NotEmpty(AutomationProperties.GetName(view.SearchBox) ?? string.Empty);
             Assert.NotEmpty(AutomationProperties.GetName(view.MessageList) ?? string.Empty);
-            Assert.NotEmpty(AutomationProperties.GetName(view.SourceList) ?? string.Empty);
             Assert.NotEmpty(AutomationProperties.GetName(view.MessageRows[0]) ?? string.Empty);
             Assert.NotEmpty(AutomationProperties.GetName(view.ActionToolbar) ?? string.Empty);
         });
@@ -746,6 +661,79 @@ public sealed class ViewTests
 
             Assert.Equal(1, refreshed);
             Assert.Equal(1, marked);
+        });
+    }
+
+    [Fact]
+    public async Task Undo_banner_shows_and_raises_the_undo_event()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var undone = 0;
+            view.UndoRequested += () => undone++;
+
+            view.ShowSnapshot(Snapshot(reader: null) with { UndoLabel = "Message hidden" });
+
+            Assert.True(view.IsUndoVisible);
+            Assert.Equal("Message hidden", view.UndoText);
+            Click(view.UndoButton);
+            Assert.Equal(1, undone);
+        });
+    }
+
+    [Fact]
+    public async Task The_narrow_reader_is_a_single_pane_with_back()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var cleared = 0;
+            view.MessageSelected += id => { if (id is null) { cleared++; } };
+            view.ShowSnapshot(Snapshot(reader: new MailReaderModel(
+                "first", "Security update", "root@example.test", "younes@example.test",
+                "2026-01-01 10:00", "body", [], false)));
+            view.ApplyLayout(800);
+
+            Assert.True(view.IsReaderVisible);
+            Assert.True(view.Reader.BackButton.IsVisible);
+            Click(view.Reader.BackButton);
+            Assert.Equal(1, cleared);
+        });
+    }
+
+    [Fact]
+    public async Task The_message_list_supports_select_all_and_deselect_all()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            view.ShowSnapshot(Snapshot());
+
+            Assert.Equal(SelectionMode.Multiple, view.MessageList.SelectionMode);
+            Click(view.SelectAllButton);
+            Assert.NotNull(view.MessageList.SelectedItems);
+            Assert.Equal(2, view.MessageList.SelectedItems!.Count);
+
+            Click(view.DeselectAllButton);
+            Assert.Empty(view.MessageList.SelectedItems!);
+        });
+    }
+
+    [Fact]
+    public async Task A_toolbar_action_applies_to_every_selected_message()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var hidden = new List<string>();
+            view.DeleteRequested += id => hidden.Add(id);
+            view.ShowSnapshot(Snapshot());
+            Click(view.SelectAllButton);
+
+            Click(view.DeleteButton);
+
+            Assert.Equal(["first", "second"], hidden);
         });
     }
 

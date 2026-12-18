@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Mailbell
+Name=Mail Bell
 GenericName=Local Mail
-Comment=Read local system mbox mail for the current user
+Comment=Read local system and home mbox mail
 Exec=mailbell
 Icon=mailbell
 StartupWMClass=mailbell

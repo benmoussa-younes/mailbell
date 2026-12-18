@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>mailbell</AssemblyName>
-    <Description>Avalonia desktop viewer for local system mbox mail on a Debian GNOME host.</Description>
+    <Description>Lightweight desktop viewer for local system and home mbox mail on Debian.</Description>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <PublishAot>true</PublishAot>
     <StripSymbols>true</StripSymbols>
@@ -34,6 +34,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="Assets/mailbell.png" />
     <InternalsVisibleTo Include="Mailbell.App.Tests" />
   </ItemGroup>
 </Project>

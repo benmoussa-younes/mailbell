@@ -2,15 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform;
 using Avalonia.Controls.ApplicationLifetimes;
 using Core.Diagnostics;
 using Core.Mvp.Presentation;
 using Core.Mvp.Services;
 using Core.UI.Chrome;
-using Core.UI.Dialogs;
 using Core.UI.Hosting;
+using Core.UI.Dialogs;
 using Mailbell.App.Views;
 using Mailbell.Core.Presentation;
+using Mailbell.Core.Model;
+using Core.Platform.Linux;
+using Mailbell.App.Adapters;
+using Core.UI.Preferences;
+using Avalonia.Automation;
+using Avalonia.Threading;
 
 namespace Mailbell.App;
 
@@ -18,13 +26,20 @@ internal sealed class ShellWindow : IAsyncDisposable
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
+    internal const double MinimumWidth = 720;
+
     private readonly CoreHost _host;
     private readonly MailbellView _content;
     private readonly MailboxPresenter _presenter;
     private readonly IApplicationLogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly MailboxWatcher _watcher;
+    private readonly Adapters.JsonPreferencesStore _preferencesStore;
+    private readonly Core.State.MailPreferences _preferences;
+    private readonly AppearanceService _appearance;
     private int _shutdownStarted;
     private int _disposed;
+    private int _windowClosed;
 
     internal ShellWindow(CoreHost host, CompositionRoot root)
     {
@@ -33,11 +48,25 @@ internal sealed class ShellWindow : IAsyncDisposable
 
         _host = host;
         _logger = root.Logger;
+        _preferences = root.Preferences;
+        _preferencesStore = root.PreferencesStore;
+        _appearance = new AppearanceService(
+            new JsonAppearanceStore(
+                host.Paths.ConfigFile("appearance.json"),
+                new HardenedAtomicFileWriterFactory(),
+                new LinuxFileSystemAdapter()));
+        _watcher = new MailboxWatcher(
+            () => Dispatcher.UIThread.Post(() => _ = RefreshFromWatcherAsync()));
         Window = host.CreateWindow();
-        Window.Title = "Mailbell";
+        using (var iconStream = AssetLoader.Open(new Uri("avares://mailbell/Assets/mailbell.png")))
+        {
+            Window.Icon = new WindowIcon(iconStream);
+        }
+
+        Window.Title = Program.DisplayName;
         Window.Width = 1_180;
         Window.Height = 760;
-        Window.MinWidth = 720;
+        Window.MinWidth = MinimumWidth;
         Window.MinHeight = 600;
         Window.CloseBehavior = CloseBehavior.Quit;
 
@@ -50,25 +79,45 @@ internal sealed class ShellWindow : IAsyncDisposable
             root.UserName,
             root.ExtraSources,
             root.Notifier,
-            root.Logger);
+            root.Logger,
+            root.Preferences);
 
-        Window.SetApplicationMenu(ApplicationMenu());
-        Window.CommandInvoked += (_, id) => _content.HandleCommand(id);
         Window.SetAbout(new AboutInfo(
-            "Mailbell",
+            Program.DisplayName,
             Program.Version,
-            string.Concat(
-                "Copyright (C) 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>\n\n",
-                "This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.\n\n",
-                "This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."),
+            "Mail Bell is a lightweight desktop viewer for local mbox mail on Debian. "
+            + "It discovers system and home mailboxes, renders messages as plain text, remembers "
+            + "read and hidden state, and notifies on new mail — fully offline, without modifying "
+            + "any mailbox or using the network.\n\n"
+            + "Author: Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>\n\n"
+            + "Licensed under GPL-3.0-or-later.",
             new Uri("https://github.com/benmoussa-younes/mailbell"),
             "GNU GPL v3.0 or later",
             new Uri("https://www.gnu.org/licenses/gpl-3.0.html")));
+        Window.SetApplicationMenu(ApplicationMenu());
+        Window.CommandInvoked += (sender, id) =>
+        {
+            if (string.Equals(id, "preferences", StringComparison.Ordinal))
+            {
+                _ = ShowPreferencesAsync();
+                return;
+            }
 
-        Window.Navigation.Push("Mailbell", string.Empty, _content);
+            _content.HandleCommand(id);
+        };
+        if (root.Notifier is Notifications.HostNotifier hostNotifier)
+        {
+            hostNotifier.Activated += () => Dispatcher.UIThread.Post(Show);
+        }
+
+        Window.Navigation.Push(Program.DisplayName, string.Empty, _content);
         Window.Opened += (_, _) => _ = InitializeAsync();
         Window.QuitRequested += ShutdownAsync;
-        Window.Closed += (_, _) => _ = DisposeAsync().AsTask();
+        Window.Closed += (_, _) =>
+        {
+            Volatile.Write(ref _windowClosed, 1);
+            _ = ShutdownAsync().AsTask();
+        };
     }
 
     internal CoreWindow Window { get; }
@@ -78,10 +127,16 @@ internal sealed class ShellWindow : IAsyncDisposable
         new AppCommand("refresh", "Refresh", Shortcut: "F5"),
         new AppCommand("mark-all-read", "Mark all read"),
         new AppCommand("focus-search", "Search", Shortcut: "Ctrl+F"),
+        new AppCommand("preferences", "Preferences\u2026"),
     ]);
 
     internal void Show()
     {
+        if (Volatile.Read(ref _windowClosed) != 0 || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         Window.ShowWindow();
         Window.Activate();
     }
@@ -108,6 +163,7 @@ internal sealed class ShellWindow : IAsyncDisposable
         }
 
         _presenter.Stop();
+        _watcher.Dispose();
         _lifetime.Cancel();
         try
         {
@@ -147,6 +203,7 @@ internal sealed class ShellWindow : IAsyncDisposable
             return;
         }
 
+        _watcher.Update(_presenter.LastScan?.Sources);
         _ = PollLoopAsync();
     }
 
@@ -166,11 +223,60 @@ internal sealed class ShellWindow : IAsyncDisposable
             try
             {
                 await _presenter.PollAsync().ConfigureAwait(true);
+                _watcher.Update(_presenter.LastScan?.Sources);
             }
             catch (Exception exception)
             {
                 _logger.Log(LogLevel.Warning, string.Concat("mailbell poll: ", exception.GetType().Name));
             }
+        }
+    }
+
+    private async Task RefreshFromWatcherAsync()
+    {
+        try
+        {
+            await _presenter.RefreshAsync().ConfigureAwait(true);
+            _watcher.Update(_presenter.LastScan?.Sources);
+        }
+        catch (Exception exception)
+        {
+            _logger.Log(LogLevel.Warning, string.Concat("mailbell watch: ", exception.GetType().Name));
+        }
+    }
+
+    private async Task ShowPreferencesAsync()
+    {
+        try
+        {
+            IReadOnlyList<MailboxSourceInfo> sources = _presenter.LastScan?.Sources ?? [];
+            var notifications = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new CheckBox
+                    {
+                        Content = "Show desktop notifications",
+                        IsChecked = _preferences.NotificationsEnabled,
+                    },
+                },
+            };
+            var notificationsBox = (CheckBox)notifications.Children[0];
+            AutomationProperties.SetName(notificationsBox, "Show desktop notifications");
+            notificationsBox.IsCheckedChanged += (_, _) =>
+            {
+                _preferences.NotificationsEnabled = notificationsBox.IsChecked == true;
+                _preferencesStore.Save(_preferences);
+            };
+            var dialog = new PreferencesDialog(
+                _appearance,
+                new PreferencesSection("Notification settings", notifications));
+            await dialog.ShowDialog(Window).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            _logger.Log(LogLevel.Warning, string.Concat("mailbell preferences: ", exception.GetType().Name));
         }
     }
 }

@@ -14,7 +14,7 @@ namespace Mailbell.App.Tests;
 public sealed class HeadlessIntegrationTests
 {
     [Fact]
-    public async Task Selecting_sources_and_messages_through_the_view_works_end_to_end()
+    public async Task Selecting_messages_through_the_view_works_end_to_end()
     {
         await HeadlessTestSession.RunAsync(async () =>
         {
@@ -27,51 +27,13 @@ public sealed class HeadlessIntegrationTests
 
             await presenter.InitializeAsync();
 
-            Assert.Equal(3, view.SourceRows.Count);
             Assert.Equal(2, view.MessageRows.Count);
-            Assert.False(view.IsErrorVisible);
-
-            view.SourceList.SelectedIndex = 2;
-            await PumpUntilAsync(() => view.MessageRows.Count == 1);
-            Assert.Equal("ops message", view.MessageRows[0].SubjectText);
             Assert.False(view.IsErrorVisible);
 
             view.MessageList.SelectedIndex = 0;
             await PumpUntilAsync(() => view.Reader.HasReader);
-            Assert.Equal("ops body", view.Reader.BodyText);
             Assert.False(view.IsErrorVisible);
-
-            view.SourceList.SelectedIndex = 0;
-            await PumpUntilAsync(() => view.MessageRows.Count == 2);
             Assert.Equal(2, view.MessageRows.Count);
-            Assert.False(view.IsErrorVisible);
-            await presenter.DisposeAsync();
-        });
-    }
-
-    [Fact]
-    public async Task Rebuilding_the_sources_while_one_is_selected_does_not_throw()
-    {
-        await HeadlessTestSession.RunAsync(async () =>
-        {
-            var files = new FakeMailboxFileSystem();
-            files.SetFile("/home/test/mbox", Sample("root message", "root body"));
-            files.AddFile("/home/test/Mail", "ops", Sample("ops message", "ops body"));
-            var service = new MailboxService(files, new MemoryStateStore());
-            var view = new MailbellView();
-            var presenter = new MailboxPresenter(view, service, "/home/test", "test");
-            await presenter.InitializeAsync();
-            view.SourceList.SelectedIndex = 1;
-            await PumpUntilAsync(() => view.LastSnapshotSourcePath() == "/home/test/mbox");
-
-            await presenter.RefreshAsync();
-            await presenter.SelectSourceAsync("/home/test/Mail/ops");
-            view.MessageList.SelectedIndex = 0;
-            await PumpUntilAsync(() => view.Reader.HasReader);
-            await presenter.RefreshAsync();
-
-            Assert.False(view.IsErrorVisible);
-            Assert.True(view.Reader.HasReader);
             await presenter.DisposeAsync();
         });
     }

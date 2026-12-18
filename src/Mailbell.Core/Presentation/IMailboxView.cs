@@ -27,6 +27,8 @@ public interface IMailboxView : IView
 
     event Action ShowDeletedToggled;
 
+    event Action UndoRequested;
+
     void ShowSnapshot(MailboxViewSnapshot snapshot);
 
     void SetError(string? message);

@@ -30,7 +30,7 @@ internal sealed class MessageRowView : UserControl
         {
             Width = 8,
             Height = 8,
-            Margin = new Thickness(0, 6, 8, 0),
+            Margin = new Thickness(0, 6, 10, 0),
             VerticalAlignment = VerticalAlignment.Top,
             IsVisible = !item.IsRead,
             Fill = ThemeResources.ResolveBrush("PrimaryBrush"),
@@ -38,6 +38,7 @@ internal sealed class MessageRowView : UserControl
         _sender = new TextBlock
         {
             Text = item.From,
+            FontSize = 12,
             FontWeight = item.IsRead || item.IsDeleted ? FontWeight.Normal : FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -45,12 +46,13 @@ internal sealed class MessageRowView : UserControl
         {
             Text = item.DateText,
             Classes = { "muted" },
-            FontSize = 12,
-            Margin = new Thickness(8, 0, 0, 0),
+            FontSize = 11,
+            Margin = new Thickness(10, 0, 0, 0),
         };
         _subject = new TextBlock
         {
             Text = item.Subject,
+            FontSize = 14,
             FontWeight = item.IsRead ? FontWeight.Normal : FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -69,10 +71,14 @@ internal sealed class MessageRowView : UserControl
 
         var stack = new StackPanel
         {
-            Spacing = 2,
+            Spacing = 4,
             Children = { top, _subject, _preview },
         };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            Margin = new Thickness(6, 8, 8, 8),
+        };
         Grid.SetColumn(stack, 1);
         grid.Children.Add(_dot);
         grid.Children.Add(stack);

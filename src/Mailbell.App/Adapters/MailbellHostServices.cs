@@ -33,7 +33,7 @@ public sealed class MailbellHostServices : ICoreHostServices
         return new SingleInstanceLock(Program.SingleInstanceSocketPath(runtimeDirectory));
     }
 
-    public ISystemNotifier CreateNotifier(string application) => new DesktopSystemNotifier();
+    public ISystemNotifier CreateNotifier(string application) => new DesktopSystemNotifier(applicationName: Program.DisplayName);
 
     public void PrepareStateDirectory(string path) => _inner.PrepareStateDirectory(path);
 }

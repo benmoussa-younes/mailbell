@@ -9,6 +9,7 @@ namespace Mailbell.Core.State;
     WriteIndented = true,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(MailState))]
+[JsonSerializable(typeof(MailPreferences))]
 public sealed partial class MailStateJsonContext : JsonSerializerContext
 {
 }

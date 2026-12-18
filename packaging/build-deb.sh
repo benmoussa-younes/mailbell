@@ -60,10 +60,11 @@ Depends: libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext
 Section: net
 Priority: optional
 Homepage: https://github.com/benmoussa-younes/mailbell
-Description: per-user GNOME viewer for local system mbox mail
- Mailbell reads the local mbox files Debian system tools write for the user
- (the spool and home mboxes), lists and searches messages, renders their text
- and remembers what was read in an owner-only state file.
+Description: desktop viewer for local system and home mbox mail
+ Mail Bell is a lightweight desktop viewer for local mbox mail on Debian.
+ It discovers system and home mailboxes, lists and searches messages, renders
+ their text as plain text and remembers read and hidden state in an owner-only
+ state file.
  .
  The mbox is never locked or rewritten, the application runs unprivileged,
  never sends mail and never uses the network. New unread mail raises one

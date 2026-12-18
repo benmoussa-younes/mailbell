@@ -6,7 +6,6 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Core.UI.Hosting;
-using Mailbell.App.Cli;
 
 namespace Mailbell.App;
 
@@ -30,8 +29,7 @@ public partial class App : CoreApplication
             Program.Host is { } host)
         {
             host.Attach(this);
-            var options = CliOptions.Parse(Environment.GetCommandLineArgs().Skip(1).ToArray());
-            var root = new CompositionRoot(host, Program.HomeDirectory, Program.UserName, options.Sources);
+            var root = new CompositionRoot(host, Program.HomeDirectory, Program.UserName);
             var shell = new ShellWindow(host, root);
             _shell = shell;
 

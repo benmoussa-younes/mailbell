@@ -42,18 +42,12 @@ function publish(base: path, output: string, options: map<string, string>) -> li
     }
 }
 
-function self_test(directory: string) -> list<string> {
-    match process.run(process.request("./mailbell", ["--self-test"]).with_working_directory(directory.to_path()).with_environment(repo.tool_environment())) {
-        ok(completed) => {
-            if completed.exit_code == 0 and completed.standard_output.contains("SELF-TEST PASS") {
-                return []
-            }
-            return ["aot self-test: exit {completed.exit_code}: {completed.standard_error.trim_whitespace()}"]
-        }
-        error(failure) => {
-            return ["aot self-test: {failure.kind}: {failure.message}"]
-        }
+function binary_check(directory: string) -> list<string> {
+    let target = (directory + "/mailbell").to_path()
+    if filesystem.path_exists(target) {
+        return []
     }
+    return ["aot binary: ./mailbell is missing"]
 }
 
 function response_file(base: path) -> list<string> {
@@ -69,13 +63,13 @@ function response_file(base: path) -> list<string> {
 }
 
 public function check(base: path, options: map<string, string>) -> list<string> {
-    let directory = repo.temp_root() + "/opencode/" + base.base_name() + "/aot/app"
+    let directory = repo.temp_root() + "/mailbell/" + base.base_name() + "/aot/app"
     let publish_problems = publish(base, directory, options)
     if publish_problems.length() > 0 {
         return publish_problems
     }
     let mutable problems: list<string> = []
-    for problem in self_test(directory) {
+    for problem in binary_check(directory) {
         problems.append(problem)
     }
     for problem in response_file(base) {

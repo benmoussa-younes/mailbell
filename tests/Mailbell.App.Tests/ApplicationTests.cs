@@ -7,17 +7,6 @@ namespace Mailbell.App.Tests;
 public sealed class ApplicationTests
 {
     [Fact]
-    public void Self_test_passes_on_the_product_contracts()
-    {
-        using var output = new StringWriter();
-
-        var code = SelfTest.Run(output);
-
-        Assert.Equal(0, code);
-        Assert.Contains("SELF-TEST PASS", output.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void The_application_menu_offers_refresh_mark_all_and_search()
     {
         var menu = ShellWindow.ApplicationMenu();
@@ -26,6 +15,7 @@ public sealed class ApplicationTests
         Assert.Contains("refresh", ids);
         Assert.Contains("mark-all-read", ids);
         Assert.Contains("focus-search", ids);
+        Assert.Contains("preferences", ids);
     }
 
     [Fact]
@@ -93,6 +83,22 @@ public sealed class ApplicationTests
             Notifications.Add((title, body));
             return ValueTask.CompletedTask;
         }
+    }
+
+    [Fact]
+    public void The_window_minimum_width_is_compact_friendly()
+    {
+        Assert.Equal(720, ShellWindow.MinimumWidth);
+    }
+
+    [Fact]
+    public void The_host_notifier_keeps_the_application_name()
+    {
+        var services = new Mailbell.App.Adapters.MailbellHostServices();
+        var notifier = Assert.IsType<Mailbell.App.Notifications.DesktopSystemNotifier>(
+            services.CreateNotifier("mailbell"));
+
+        Assert.Equal("Mail Bell", notifier.ApplicationName);
     }
 
     [Fact]

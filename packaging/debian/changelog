@@ -1,19 +1,10 @@
-mailbell (0.2.0-1) unstable; urgency=medium
-
-  * Core v0.5.0 shared Verdant Signal theme; product keeps its toolbar glyphs.
-  * Grouped glyph toolbar with mark read, mark unread, hide, restore, mark
-    all read and show hidden messages actions.
-  * Logical hide in state.json with restore; the mbox is never written.
-  * Unit tests and headless UI tests for toolbar, hide/restore and preview,
-    decoder and identity helpers.
-
- -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 14:00:00 +0000
-
 mailbell (0.1.0-1) unstable; urgency=medium
 
-  * Initial release of Mailbell, the per-user GNOME viewer for local system
-    mbox mail on Debian, written as Mailbell.* on Core v0.4.2.
+  * Initial release of Mail Bell, the desktop viewer for local system and
+    home mbox mail on Debian, built on Core v0.5.0.
   * Read-only mbox model with canonical content-hash message ids, owner-only
-    state and session-bus notifications.
+    state, logical hide/restore and session-bus notifications.
+  * Multi-select message list, full-text search, insert/rotation watch,
+    preferences and About dialog; deb package with desktop entry and icon.
 
- -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 12:00:00 +0000
+ -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 14:00:00 +0000
