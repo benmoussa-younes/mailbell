@@ -41,8 +41,11 @@ and `~/Mailbox`; state lives in
 - Security reports: [SECURITY.md](SECURITY.md)
 - Changes: [CHANGELOG.md](CHANGELOG.md)
 - Licence: GPL-3.0-or-later (product), CC-BY-SA-4.0 (documentation) — [LICENSE](LICENSE)
+- External contributions are not accepted. Fork the project to change it; see
+  [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Maintainers
 
-Younes BENMOUSSA <younes.benmoussa@bit-crafts.com> maintains Mail Bell. Status:
-version 0.1.0 on Core v0.5.0 (initial release).
+Maintained by Younes BENMOUSSA. Maintained as is by one author: no support
+contract, service level or warranty beyond the licence. External contributions
+are not accepted; forks are welcome. Status: version 0.1.0 on Core v0.5.0.
