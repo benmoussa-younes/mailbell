@@ -3,4 +3,13 @@
 
 namespace Mailbell.Core.Model;
 
-public sealed record MailboxSource(string Name, string Path);
+public enum MailboxSourceKind
+{
+    Mbox,
+    Maildir,
+}
+
+public sealed record MailboxSource(
+    string Name,
+    string Path,
+    MailboxSourceKind Kind = MailboxSourceKind.Mbox);

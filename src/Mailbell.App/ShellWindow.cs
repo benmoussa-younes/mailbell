@@ -24,7 +24,7 @@ namespace Mailbell.App;
 
 internal sealed class ShellWindow : IAsyncDisposable
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
 
     internal const double MinimumWidth = 720;
 
@@ -36,6 +36,7 @@ internal sealed class ShellWindow : IAsyncDisposable
     private readonly MailboxWatcher _watcher;
     private readonly Adapters.JsonPreferencesStore _preferencesStore;
     private readonly Core.State.MailPreferences _preferences;
+    private readonly Core.Notifications.INotifier _notifier;
     private readonly AppearanceService _appearance;
     private int _shutdownStarted;
     private int _disposed;
@@ -50,6 +51,7 @@ internal sealed class ShellWindow : IAsyncDisposable
         _logger = root.Logger;
         _preferences = root.Preferences;
         _preferencesStore = root.PreferencesStore;
+        _notifier = root.Notifier;
         _appearance = new AppearanceService(
             new JsonAppearanceStore(
                 host.Paths.ConfigFile("appearance.json"),
@@ -179,6 +181,11 @@ internal sealed class ShellWindow : IAsyncDisposable
             _logger.Log(LogLevel.Warning, string.Concat("mailbell shutdown: ", exception.GetType().Name));
         }
 
+        if (_notifier is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+
         _lifetime.Dispose();
     }
 
@@ -267,16 +274,67 @@ internal sealed class ShellWindow : IAsyncDisposable
             notificationsBox.IsCheckedChanged += (_, _) =>
             {
                 _preferences.NotificationsEnabled = notificationsBox.IsChecked == true;
-                _preferencesStore.Save(_preferences);
+                SavePreferences();
             };
+            var mutedPanel = new StackPanel { Spacing = 6 };
+            AutomationProperties.SetName(mutedPanel, "Muted sources");
+            if (sources.Count == 0)
+            {
+                mutedPanel.Children.Add(new TextBlock { Text = "No sources to mute." });
+            }
+            else
+            {
+                foreach (var source in sources)
+                {
+                    var checkBox = new CheckBox
+                    {
+                        Content = source.Name,
+                        IsChecked = _preferences.MutedSources.Contains(source.Path, StringComparer.Ordinal),
+                    };
+                    AutomationProperties.SetName(checkBox, string.Concat("Mute notifications for ", source.Name));
+                    var path = source.Path;
+                    checkBox.IsCheckedChanged += (_, _) =>
+                    {
+                        if (checkBox.IsChecked == true)
+                        {
+                            if (!_preferences.MutedSources.Contains(path, StringComparer.Ordinal))
+                            {
+                                _preferences.MutedSources.Add(path);
+                            }
+                        }
+                        else
+                        {
+                            _preferences.MutedSources.RemoveAll(candidate => string.Equals(candidate, path, StringComparison.Ordinal));
+                        }
+
+                        SavePreferences();
+                    };
+                    mutedPanel.Children.Add(checkBox);
+                }
+            }
+
             var dialog = new PreferencesDialog(
                 _appearance,
-                new PreferencesSection("Notification settings", notifications));
+                new PreferencesSection("Notification settings", notifications),
+                new PreferencesSection("Muted sources", new ScrollViewer
+                {
+                    MaxHeight = 220,
+                    Content = mutedPanel,
+                }));
             await dialog.ShowDialog(Window).ConfigureAwait(true);
         }
         catch (Exception exception)
         {
             _logger.Log(LogLevel.Warning, string.Concat("mailbell preferences: ", exception.GetType().Name));
+        }
+    }
+
+    private void SavePreferences()
+    {
+        var saved = _preferencesStore.Save(_preferences);
+        if (saved.TryGetError(out var error))
+        {
+            _logger.Log(LogLevel.Warning, string.Concat("mailbell preferences: ", error.Message));
         }
     }
 }

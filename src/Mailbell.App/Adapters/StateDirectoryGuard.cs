@@ -13,6 +13,8 @@ internal static class StateDirectoryGuard
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEuid();
 
+    internal static uint CurrentUserId => GetEuid();
+
     internal static string StateDirectory()
     {
         var stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");

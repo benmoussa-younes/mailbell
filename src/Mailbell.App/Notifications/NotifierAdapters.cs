@@ -7,7 +7,7 @@ using Mailbell.Core.Notifications;
 
 namespace Mailbell.App.Notifications;
 
-internal sealed class DesktopSystemNotifier : ISystemNotifier
+internal sealed class DesktopSystemNotifier : ISystemNotifier, IDisposable
 {
     private readonly DesktopNotifier _inner;
 
@@ -29,9 +29,11 @@ internal sealed class DesktopSystemNotifier : ISystemNotifier
 
     public ValueTask NotifyAsync(string title, string body, CancellationToken cancellationToken = default) =>
         new(_inner.NotifyAsync(title, body, cancellationToken));
+
+    public void Dispose() => _inner.Dispose();
 }
 
-internal sealed class HostNotifier : INotifier
+internal sealed class HostNotifier : INotifier, IDisposable
 {
     private readonly ISystemNotifier _inner;
 
@@ -62,4 +64,12 @@ internal sealed class HostNotifier : INotifier
 
     public Task NotifyAsync(string title, string body, CancellationToken cancellationToken = default) =>
         _inner.NotifyAsync(title, body, cancellationToken).AsTask();
+
+    public void Dispose()
+    {
+        if (_inner is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+    }
 }

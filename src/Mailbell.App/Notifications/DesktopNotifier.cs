@@ -8,12 +8,14 @@ using Tmds.DBus.Protocol;
 
 namespace Mailbell.App.Notifications;
 
-internal sealed class DesktopNotifier : INotifier
+internal sealed class DesktopNotifier : INotifier, IDisposable
 {
     private const string Service = "org.freedesktop.Notifications";
     private const string ObjectPath = "/org/freedesktop/Notifications";
     private const string Interface = "org.freedesktop.Notifications";
     private const string Signature = "susssasa{sv}i";
+
+    private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly string[] OpenActions = ["default", "Open"];
 
@@ -24,6 +26,7 @@ internal sealed class DesktopNotifier : INotifier
     private Task<bool> _tail = Task.FromResult(true);
     private DBusConnection? _connection;
     private IDisposable? _subscription;
+    private int _disposed;
 
     internal DesktopNotifier(string service = Service, IApplicationLogger? logger = null, string applicationName = "Mail Bell")
     {
@@ -45,6 +48,11 @@ internal sealed class DesktopNotifier : INotifier
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(body);
 
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<bool> previous;
@@ -57,7 +65,7 @@ internal sealed class DesktopNotifier : INotifier
         try
         {
             await previous.ConfigureAwait(false);
-            var connection = await GetConnectionAsync().ConfigureAwait(false);
+            var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
             if (connection is null)
             {
                 return;
@@ -74,9 +82,13 @@ internal sealed class DesktopNotifier : INotifier
             var hints = writer.WriteArrayStart(DBusType.DictEntry);
             writer.WriteArrayEnd(hints);
             writer.WriteInt32(-1);
-            await connection.CallMethodAsync(writer.CreateMessage()).ConfigureAwait(false);
+            await connection
+                .CallMethodAsync(writer.CreateMessage())
+                .WaitAsync(OperationTimeout, cancellationToken)
+                .ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is DBusExceptionBase or IOException or SocketException or InvalidOperationException)
+        catch (Exception exception) when (
+            exception is DBusExceptionBase or IOException or SocketException or InvalidOperationException or TimeoutException or OperationCanceledException)
         {
             ResetConnection();
             _logger?.Log(LogLevel.Warning, string.Concat("desktop notification failed: ", exception.GetType().Name));
@@ -87,8 +99,13 @@ internal sealed class DesktopNotifier : INotifier
         }
     }
 
-    private async Task<DBusConnection?> GetConnectionAsync()
+    private async Task<DBusConnection?> GetConnectionAsync(CancellationToken cancellationToken)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return null;
+        }
+
         if (_connection is { } existing)
         {
             return existing;
@@ -102,7 +119,7 @@ internal sealed class DesktopNotifier : INotifier
         var connection = new DBusConnection(address);
         try
         {
-            await connection.ConnectAsync().ConfigureAwait(false);
+            await connection.ConnectAsync().AsTask().WaitAsync(OperationTimeout, cancellationToken).ConfigureAwait(false);
             _connection = connection;
             var rule = new MatchRule
             {
@@ -116,10 +133,11 @@ internal sealed class DesktopNotifier : INotifier
                 _ => Activated?.Invoke(),
                 emitOnCapturedContext: false,
                 ObserverFlags.None,
-                state: null).ConfigureAwait(false);
+                state: null).AsTask().WaitAsync(OperationTimeout, cancellationToken).ConfigureAwait(false);
             return connection;
         }
-        catch (Exception exception) when (exception is DBusExceptionBase or IOException or SocketException or InvalidOperationException)
+        catch (Exception exception) when (
+            exception is DBusExceptionBase or IOException or SocketException or InvalidOperationException or TimeoutException or OperationCanceledException)
         {
             connection.Dispose();
             _logger?.Log(LogLevel.Warning, string.Concat("desktop notification connection failed: ", exception.GetType().Name));
@@ -131,11 +149,24 @@ internal sealed class DesktopNotifier : INotifier
 
     internal bool HasActivationSubscription => _subscription is not null;
 
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
+        ResetConnection();
+    }
+
     private void ResetConnection()
     {
-        _subscription?.Dispose();
-        _subscription = null;
-        _connection?.Dispose();
-        _connection = null;
+        lock (_sync)
+        {
+            _subscription?.Dispose();
+            _subscription = null;
+            _connection?.Dispose();
+            _connection = null;
+        }
     }
 }

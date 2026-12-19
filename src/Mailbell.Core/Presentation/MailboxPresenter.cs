@@ -4,7 +4,6 @@
 using System.Globalization;
 using Core.Diagnostics;
 using Core.Mvp.Presenters;
-using Core.Results;
 using Mailbell.Core.Model;
 using Mailbell.Core.Notifications;
 using Mailbell.Core.Services;
@@ -21,6 +20,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     private readonly INotifier? _notifier;
     private readonly IApplicationLogger? _logger;
     private readonly MailPreferences _preferences;
+    private readonly TimeSpan _searchDebounce;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly HashSet<string> _bodyMatches = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -35,6 +35,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
     private string? _error;
     private string _status = string.Empty;
     private string _bodySearch = string.Empty;
+    private CancellationTokenSource? _searchCts;
+    private int _searchGeneration;
     private UndoKind _undoKind;
     private string? _undoId;
     private string[] _undoIds = [];
@@ -48,7 +50,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         IReadOnlyList<string>? extraSources = null,
         INotifier? notifier = null,
         IApplicationLogger? logger = null,
-        MailPreferences? preferences = null)
+        MailPreferences? preferences = null,
+        TimeSpan? searchDebounce = null)
         : base(view)
     {
         ArgumentNullException.ThrowIfNull(service);
@@ -62,15 +65,16 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         _notifier = notifier;
         _logger = logger;
         _preferences = preferences ?? new MailPreferences();
+        _searchDebounce = searchDebounce ?? TimeSpan.FromMilliseconds(300);
 
         Action onRefresh = () => Observe(RefreshAsync());
         Action<string?> onSourceSelected = path => Observe(SelectSourceAsync(path));
         Action<string?> onMessageSelected = id => Observe(SelectMessageAsync(id));
         Action<string> onSearchChanged = SearchChanged;
-        Action<string> onMarkRead = id => Observe(MarkReadAsync(id));
-        Action<string> onMarkUnread = id => Observe(MarkUnreadAsync(id));
-        Action<string> onDelete = id => Observe(DeleteAsync(id));
-        Action<string> onRestore = id => Observe(RestoreAsync(id));
+        Action<IReadOnlyList<string>> onMarkRead = ids => Observe(MarkReadManyAsync(ids));
+        Action<IReadOnlyList<string>> onMarkUnread = ids => Observe(MarkUnreadManyAsync(ids));
+        Action<IReadOnlyList<string>> onDelete = ids => Observe(DeleteManyAsync(ids));
+        Action<IReadOnlyList<string>> onRestore = ids => Observe(RestoreManyAsync(ids));
         Action onMarkAllRead = () => Observe(MarkAllReadAsync());
         Action onShowDeletedToggled = () => Observe(ToggleShowDeletedAsync());
         Action onUndo = () => Observe(UndoAsync());
@@ -140,6 +144,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         _disposed = true;
         _detach();
         _lifetime.Cancel();
+        _searchCts?.Cancel();
     }
 
     protected override async ValueTask OnDisposeAsync()
@@ -154,6 +159,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         {
         }
 
+        _searchCts?.Dispose();
+        _searchCts = null;
         _operationGate.Dispose();
         _lifetime.Dispose();
     }
@@ -172,24 +179,37 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         try
         {
             SetBusy(true);
-            var result = await Task.Run(
-                () =>
+            MailboxScan? scan;
+            try
+            {
+                var result = await Task.Run(
+                    () =>
+                    {
+                        var sources = _service.DiscoverSources(_homeDirectory, _userName, _extraSources);
+                        return _service.Scan(sources, cancellationToken);
+                    },
+                    cancellationToken).ConfigureAwait(true);
+
+                if (_disposed)
                 {
-                    var sources = _service.DiscoverSources(_homeDirectory, _userName, _extraSources);
-                    return _service.Scan(sources);
-                },
-                cancellationToken).ConfigureAwait(true);
+                    return;
+                }
 
-            if (_disposed)
+                if (!result.TryGetValue(out scan))
+                {
+                    ShowError(result.Error.Message);
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposed)
             {
                 return;
             }
 
-            if (!result.TryGetValue(out var scan))
-            {
-                ShowError(result.Error.Message);
-                return;
-            }
+            var scanChanged = _scan is null ||
+                              !ReferenceEquals(_scan.Messages, scan.Messages) ||
+                              !ReferenceEquals(_scan.Sources, scan.Sources) ||
+                              _scan.Errors.Count != scan.Errors.Count;
 
             if (scan.Errors.Count > 0 &&
                 scan.Messages.Count == 0 &&
@@ -204,22 +224,26 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             }
 
             _scan = scan;
-            if (!string.IsNullOrWhiteSpace(_search))
+            if (scanChanged && !string.IsNullOrWhiteSpace(_search))
             {
-                _bodyMatches.Clear();
-                Observe(SearchBodyAsync(_search));
+                StartBodySearch(debounce: false);
             }
 
-            ReconcileSelection(scan);
-            _error = scan.Errors.Count > 0 ? scan.Errors[0].Message : null;
-            if (_error is not null)
+            if (scanChanged)
             {
-                _logger?.Log(LogLevel.Warning, string.Concat("mailbox scan: ", _error));
+                ReconcileSelection(scan);
+                _error = scan.Errors.Count > 0 ? scan.Errors[0].Message : null;
+                if (_error is not null)
+                {
+                    _logger?.Log(LogLevel.Warning, string.Concat("mailbox scan: ", _error));
+                }
+
+                _status = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Last scan {scan.ScannedAt.ToLocalTime():HH:mm:ss}");
+                Publish();
             }
-            _status = string.Create(
-                CultureInfo.InvariantCulture,
-                $"Last scan {scan.ScannedAt.ToLocalTime():HH:mm:ss}");
-            Publish();
+
             if (notify && !_disposed && scan.NewMessages.Count > 0)
             {
                 await NotifyAsync(scan.NewMessages, cancellationToken).ConfigureAwait(true);
@@ -292,7 +316,8 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 await UpdateReadStateAsync(summary, isRead: true).ConfigureAwait(true);
             }
 
-            var result = await Task.Run(() => _service.ReadMessage(summary.SourcePath, messageId)).ConfigureAwait(true);
+            var result = await Task.Run(
+                () => _service.ReadMessage(summary.SourcePath, messageId, _lifetime.Token)).ConfigureAwait(true);
             if (!string.Equals(_selectedMessageId, messageId, StringComparison.Ordinal))
             {
                 return;
@@ -309,6 +334,9 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
             Publish();
         }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
         finally
         {
             _operationGate.Release();
@@ -316,8 +344,15 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
     }
 
-    public async Task MarkReadAsync(string messageId)
+    public Task MarkReadAsync(string messageId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        return MarkReadManyAsync([messageId]);
+    }
+
+    public async Task MarkReadManyAsync(IReadOnlyList<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
         if (_disposed)
         {
             return;
@@ -327,13 +362,33 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         try
         {
             SetBusy(true);
-            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
-            if (summary is null || summary.IsDeleted)
+            if (_scan is null)
             {
                 return;
             }
 
-            await UpdateReadStateAsync(summary, isRead: true).ConfigureAwait(true);
+            var ids = messageIds
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var applicable = ids
+                .Where(id => _scan.Messages.Any(message =>
+                    string.Equals(message.Id, id, StringComparison.Ordinal) && !message.IsDeleted))
+                .ToArray();
+            if (applicable.Length == 0)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.MarkReadMany(applicable)).ConfigureAwait(true);
+            if (result.TryGetError(out var error))
+            {
+                ShowError(error.Message);
+                return;
+            }
+
+            UpdateReadStates(applicable, isRead: true);
+            _error = null;
             Publish();
         }
         finally
@@ -345,6 +400,13 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task DeleteAsync(string messageId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        await DeleteManyAsync([messageId]).ConfigureAwait(true);
+    }
+
+    public async Task DeleteManyAsync(IReadOnlyList<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
         if (_disposed)
         {
             return;
@@ -354,25 +416,37 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         try
         {
             SetBusy(true);
-            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
-            if (summary is null || summary.IsDeleted)
+            if (_scan is null)
             {
                 return;
             }
 
-            var result = await Task.Run(() => _service.Delete(messageId)).ConfigureAwait(true);
+            var ids = messageIds
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var applicable = ids
+                .Where(id => _scan.Messages.Any(message =>
+                    string.Equals(message.Id, id, StringComparison.Ordinal) && !message.IsDeleted))
+                .ToArray();
+            if (applicable.Length == 0)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.DeleteMany(applicable)).ConfigureAwait(true);
             if (result.TryGetError(out var error))
             {
                 ShowError(error.Message);
                 return;
             }
 
-            UpdateDeletedState(messageId, isDeleted: true);
-            _undoIds = _undoKind == UndoKind.Delete ? [.. _undoIds, messageId] : [messageId];
+            UpdateDeletedStates(applicable, isDeleted: true);
+            _undoIds = _undoKind == UndoKind.Delete ? [.. _undoIds, .. applicable] : applicable;
             _undoKind = UndoKind.Delete;
-            _undoId = messageId;
+            _undoId = applicable[^1];
             _undoLabel = _undoIds.Length > 1 ? "Messages hidden" : "Message hidden";
-            if (string.Equals(_selectedMessageId, messageId, StringComparison.Ordinal))
+            if (_selectedMessageId is { } selected && applicable.Contains(selected, StringComparer.Ordinal))
             {
                 _selectedMessageId = null;
                 _reader = null;
@@ -390,6 +464,13 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task RestoreAsync(string messageId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        await RestoreManyAsync([messageId]).ConfigureAwait(true);
+    }
+
+    public async Task RestoreManyAsync(IReadOnlyList<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
         if (_disposed)
         {
             return;
@@ -399,23 +480,35 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         try
         {
             SetBusy(true);
-            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
-            if (summary is null || !summary.IsDeleted)
+            if (_scan is null)
             {
                 return;
             }
 
-            var result = await Task.Run(() => _service.Restore(messageId)).ConfigureAwait(true);
+            var ids = messageIds
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var applicable = ids
+                .Where(id => _scan.Messages.Any(message =>
+                    string.Equals(message.Id, id, StringComparison.Ordinal) && message.IsDeleted))
+                .ToArray();
+            if (applicable.Length == 0)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.RestoreMany(applicable)).ConfigureAwait(true);
             if (result.TryGetError(out var error))
             {
                 ShowError(error.Message);
                 return;
             }
 
-            UpdateDeletedState(messageId, isDeleted: false);
-            _undoIds = _undoKind == UndoKind.Restore ? [.. _undoIds, messageId] : [messageId];
+            UpdateDeletedStates(applicable, isDeleted: false);
+            _undoIds = _undoKind == UndoKind.Restore ? [.. _undoIds, .. applicable] : applicable;
             _undoKind = UndoKind.Restore;
-            _undoId = messageId;
+            _undoId = applicable[^1];
             _undoLabel = _undoIds.Length > 1 ? "Messages restored" : "Message restored";
             _error = null;
             Publish();
@@ -466,18 +559,37 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
     }
 
-    private void UpdateDeletedState(string messageId, bool isDeleted)
+    private void UpdateDeletedStates(IReadOnlyCollection<string> ids, bool isDeleted)
     {
         if (_scan is null)
         {
             return;
         }
 
+        var idSet = ids.ToHashSet(StringComparer.Ordinal);
         _scan = _scan with
         {
             Messages = _scan.Messages
-                .Select(message => string.Equals(message.Id, messageId, StringComparison.Ordinal)
+                .Select(message => idSet.Contains(message.Id)
                     ? message with { IsDeleted = isDeleted }
+                    : message)
+                .ToArray(),
+        };
+    }
+
+    private void UpdateReadStates(IReadOnlyCollection<string> ids, bool isRead)
+    {
+        if (_scan is null)
+        {
+            return;
+        }
+
+        var idSet = ids.ToHashSet(StringComparer.Ordinal);
+        _scan = _scan with
+        {
+            Messages = _scan.Messages
+                .Select(message => idSet.Contains(message.Id)
+                    ? message with { IsRead = isRead }
                     : message)
                 .ToArray(),
         };
@@ -485,6 +597,13 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
     public async Task MarkUnreadAsync(string messageId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        await MarkUnreadManyAsync([messageId]).ConfigureAwait(true);
+    }
+
+    public async Task MarkUnreadManyAsync(IReadOnlyList<string> messageIds)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
         if (_disposed)
         {
             return;
@@ -494,13 +613,32 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         try
         {
             SetBusy(true);
-            var summary = _scan?.Messages.FirstOrDefault(message => string.Equals(message.Id, messageId, StringComparison.Ordinal));
-            if (summary is null)
+            if (_scan is null)
             {
                 return;
             }
 
-            await UpdateReadStateAsync(summary, isRead: false).ConfigureAwait(true);
+            var ids = messageIds
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var applicable = ids
+                .Where(id => _scan.Messages.Any(message => string.Equals(message.Id, id, StringComparison.Ordinal)))
+                .ToArray();
+            if (applicable.Length == 0)
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => _service.MarkUnreadMany(applicable)).ConfigureAwait(true);
+            if (result.TryGetError(out var error))
+            {
+                ShowError(error.Message);
+                return;
+            }
+
+            UpdateReadStates(applicable, isRead: false);
+            _error = null;
             Publish();
         }
         finally
@@ -528,35 +666,27 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
             var ids = FilterMessages(_scan, _selectedSourcePath, _search, includeDeleted: false)
                 .Where(static message => !message.IsRead)
-                .Select(static message => (MailMessageSummary?)message)
+                .Select(static message => message.Id)
                 .ToArray();
             if (ids.Length == 0)
             {
                 return;
             }
 
-            var result = await Task.Run(
-                () => _service.MarkAllRead(ids.Select(static message => message!.Id))).ConfigureAwait(true);
+            var result = await Task.Run(() => _service.MarkReadMany(ids)).ConfigureAwait(true);
             if (result.TryGetError(out var error))
             {
                 ShowError(error.Message);
                 return;
             }
 
-            var idSet = ids.Select(static message => message!.Id).ToHashSet(StringComparer.Ordinal);
-            _scan = _scan with
-            {
-                Messages = _scan.Messages
-                    .Select(message => idSet.Contains(message.Id) ? message with { IsRead = true } : message)
-                    .ToArray(),
-            };
+            UpdateReadStates(ids, isRead: true);
             _undoKind = UndoKind.MarkAllRead;
             _undoId = null;
-            _undoIds = [.. idSet];
-            var count = ids.Length;
-            _undoLabel = count == 1 ? "Message marked read" : string.Create(
-                CultureInfo.InvariantCulture,
-                $"{count} messages marked read");
+            _undoIds = ids;
+            _undoLabel = ids.Length == 1
+                ? "Message marked read"
+                : string.Create(CultureInfo.InvariantCulture, $"{ids.Length} messages marked read");
             _error = null;
             Publish();
         }
@@ -574,7 +704,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             return;
         }
 
-        var result = await Task.Run(() => _service.MarkRead(summary.Id, isRead)).ConfigureAwait(true);
+        var result = await Task.Run(() => _service.MarkReadMany([summary.Id])).ConfigureAwait(true);
         if (_disposed)
         {
             return;
@@ -591,14 +721,7 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             return;
         }
 
-        _scan = _scan with
-        {
-            Messages = _scan.Messages
-                .Select(message => string.Equals(message.Id, summary.Id, StringComparison.Ordinal)
-                    ? message with { IsRead = isRead }
-                    : message)
-                .ToArray(),
-        };
+        UpdateReadStates([summary.Id], isRead);
     }
 
     public void SearchChanged(string search)
@@ -609,33 +732,88 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
 
         _search = search ?? string.Empty;
+        CancelBodySearch();
         _bodyMatches.Clear();
         _bodySearch = _search;
         ReconcileSelectionForVisibility();
         Publish();
         if (!string.IsNullOrWhiteSpace(_search))
         {
-            Observe(SearchBodyAsync(_search));
+            StartBodySearch(debounce: true);
         }
     }
 
-    private async Task SearchBodyAsync(string term)
+    private void CancelBodySearch()
+    {
+        _searchGeneration++;
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+    }
+
+    private void StartBodySearch(bool debounce)
+    {
+        CancelBodySearch();
+        _bodyMatches.Clear();
+        _bodySearch = _search;
+        if (string.IsNullOrWhiteSpace(_search))
+        {
+            return;
+        }
+
+        _searchCts = new CancellationTokenSource();
+        Observe(SearchBodyAsync(_search, _searchGeneration, debounce, _searchCts.Token));
+    }
+
+    private async Task SearchBodyAsync(string term, int generation, bool debounce, CancellationToken token)
     {
         if (_scan is null)
         {
             return;
         }
 
+        if (debounce)
+        {
+            try
+            {
+                await Task.Delay(_searchDebounce, token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        if (_disposed || token.IsCancellationRequested ||
+            generation != _searchGeneration ||
+            !string.Equals(_bodySearch, term, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         var candidates = _scan.Messages
             .Where(message => !MatchesMetadata(message, term))
-            .Select(static message => (message.SourcePath, message.Id))
+            .Select(static message => new MailboxMessageCandidate(message.SourcePath, message.Id))
             .ToArray();
-        var matches = await Task.Run(
-            () => candidates
-                .Where(candidate => _service.MatchesBody(candidate.SourcePath, candidate.Id, term))
-                .Select(static candidate => candidate.Id)
-                .ToArray()).ConfigureAwait(true);
-        if (_disposed || !string.Equals(_bodySearch, term, StringComparison.Ordinal))
+        IReadOnlyList<string> matches;
+        try
+        {
+            var result = await Task.Run(() => _service.FindBodyMatches(term, candidates, token), token).ConfigureAwait(true);
+            if (!result.TryGetValue(out var foundMatches))
+            {
+                return;
+            }
+
+            matches = foundMatches;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_disposed || token.IsCancellationRequested ||
+            generation != _searchGeneration ||
+            !string.Equals(_bodySearch, term, StringComparison.Ordinal))
         {
             return;
         }
@@ -665,61 +843,27 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 case UndoKind.Delete:
                     {
                         var ids = _undoIds.Length > 0 ? _undoIds : (_undoId is { } one ? [one] : []);
-                        var result = await Task.Run(
-                            () =>
-                            {
-                                foreach (var id in ids)
-                                {
-                                    var restored = _service.Restore(id);
-                                    if (restored.TryGetError(out var error))
-                                    {
-                                        return Result<bool>.Failure(error);
-                                    }
-                                }
-
-                                return Result<bool>.Success(true);
-                            }).ConfigureAwait(true);
+                        var result = await Task.Run(() => _service.RestoreMany(ids)).ConfigureAwait(true);
                         if (result.TryGetError(out var error))
                         {
                             ShowError(error.Message);
                             return;
                         }
 
-                        foreach (var id in ids)
-                        {
-                            UpdateDeletedState(id, isDeleted: false);
-                        }
-
+                        UpdateDeletedStates(ids, isDeleted: false);
                         break;
                     }
                 case UndoKind.Restore:
                     {
                         var ids = _undoIds.Length > 0 ? _undoIds : (_undoId is { } one ? [one] : []);
-                        var result = await Task.Run(
-                            () =>
-                            {
-                                foreach (var id in ids)
-                                {
-                                    var deleted = _service.Delete(id);
-                                    if (deleted.TryGetError(out var error))
-                                    {
-                                        return Result<bool>.Failure(error);
-                                    }
-                                }
-
-                                return Result<bool>.Success(true);
-                            }).ConfigureAwait(true);
+                        var result = await Task.Run(() => _service.DeleteMany(ids)).ConfigureAwait(true);
                         if (result.TryGetError(out var error))
                         {
                             ShowError(error.Message);
                             return;
                         }
 
-                        foreach (var id in ids)
-                        {
-                            UpdateDeletedState(id, isDeleted: true);
-                        }
-
+                        UpdateDeletedStates(ids, isDeleted: true);
                         if (_selectedMessageId is { } selectedId && ids.Contains(selectedId, StringComparer.Ordinal))
                         {
                             _selectedMessageId = null;
@@ -731,24 +875,14 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
                 case UndoKind.MarkAllRead:
                     {
                         var ids = _undoIds;
-                        var result = await Task.Run(() => _service.MarkAllUnread(ids)).ConfigureAwait(true);
+                        var result = await Task.Run(() => _service.MarkUnreadMany(ids)).ConfigureAwait(true);
                         if (result.TryGetError(out var error))
                         {
                             ShowError(error.Message);
                             return;
                         }
 
-                        var idSet = ids.ToHashSet(StringComparer.Ordinal);
-                        if (_scan is not null)
-                        {
-                            _scan = _scan with
-                            {
-                                Messages = _scan.Messages
-                                    .Select(message => idSet.Contains(message.Id) ? message with { IsRead = false } : message)
-                                    .ToArray(),
-                            };
-                        }
-
+                        UpdateReadStates(ids, isRead: false);
                         break;
                     }
                 default:
@@ -778,13 +912,19 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
 
         foreach (var group in newMessages.GroupBy(static message => message.SourcePath, StringComparer.Ordinal))
         {
+            if (_preferences.MutedSources.Contains(group.Key, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
             var items = group.ToArray();
             var newest = items[0];
             var plural = items.Length == 1 ? string.Empty : "s";
-            var subject = NotificationSubject(newest.Subject);
+            var source = NotificationText(newest.SourceName, 120);
+            var subject = NotificationText(newest.Subject, 120);
             var body = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{items.Length} new local message{plural} in {newest.SourceName}: {subject}");
+                $"{items.Length} new local message{plural} in {source}: {subject}");
             try
             {
                 await _notifier.NotifyAsync("Mail Bell", body, cancellationToken).ConfigureAwait(true);
@@ -796,12 +936,12 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
         }
     }
 
-    private static string NotificationSubject(string subject)
+    private static string NotificationText(string value, int maxLength)
     {
-        var builder = new System.Text.StringBuilder(Math.Min(subject.Length, 120));
-        foreach (var character in subject)
+        var builder = new System.Text.StringBuilder(Math.Min(value.Length, maxLength));
+        foreach (var character in value)
         {
-            if (builder.Length >= 120)
+            if (builder.Length >= maxLength)
             {
                 break;
             }
@@ -876,14 +1016,15 @@ public sealed class MailboxPresenter : PresenterBase<IMailboxView>
             _reader.Attachments,
             _reader.IsHtmlConverted);
 
+        var counted = filtered.Where(static message => !message.IsDeleted).ToArray();
         View.ShowSnapshot(new MailboxViewSnapshot(
             sourceItems,
             messageItems,
             _selectedSourcePath,
             _selectedMessageId,
             _search,
-            visible.Count(static message => !message.IsRead),
-            visible.Length,
+            counted.Count(static message => !message.IsRead),
+            counted.Length,
             _status,
             _error,
             reader,

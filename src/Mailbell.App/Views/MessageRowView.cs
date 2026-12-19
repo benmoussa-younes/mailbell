@@ -15,6 +15,8 @@ namespace Mailbell.App.Views;
 
 internal sealed class MessageRowView : UserControl
 {
+    internal const double RowHeight = 78;
+
     private readonly Ellipse _dot;
     private readonly TextBlock _sender;
     private readonly TextBlock _date;
@@ -33,8 +35,9 @@ internal sealed class MessageRowView : UserControl
             Margin = new Thickness(0, 6, 10, 0),
             VerticalAlignment = VerticalAlignment.Top,
             IsVisible = !item.IsRead,
-            Fill = ThemeResources.ResolveBrush("PrimaryBrush"),
+            IsHitTestVisible = false,
         };
+        ThemeResources.Bind(_dot, Shape.FillProperty, "PrimaryBrush");
         _sender = new TextBlock
         {
             Text = item.From,
@@ -48,6 +51,7 @@ internal sealed class MessageRowView : UserControl
             Classes = { "muted" },
             FontSize = 11,
             Margin = new Thickness(10, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
         };
         _subject = new TextBlock
         {
@@ -64,24 +68,30 @@ internal sealed class MessageRowView : UserControl
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
-        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(_date, 1);
-        top.Children.Add(_sender);
-        top.Children.Add(_date);
-
-        var stack = new StackPanel
-        {
-            Spacing = 4,
-            Children = { top, _subject, _preview },
-        };
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
             Margin = new Thickness(6, 8, 8, 8),
+            Height = RowHeight,
+            ClipToBounds = true,
         };
-        Grid.SetColumn(stack, 1);
+        Grid.SetRowSpan(_dot, 3);
+        Grid.SetColumn(_sender, 1);
+        Grid.SetRow(_sender, 0);
+        Grid.SetColumn(_date, 2);
+        Grid.SetRow(_date, 0);
+        Grid.SetColumn(_subject, 1);
+        Grid.SetColumnSpan(_subject, 2);
+        Grid.SetRow(_subject, 1);
+        Grid.SetColumn(_preview, 1);
+        Grid.SetColumnSpan(_preview, 2);
+        Grid.SetRow(_preview, 2);
         grid.Children.Add(_dot);
-        grid.Children.Add(stack);
+        grid.Children.Add(_sender);
+        grid.Children.Add(_date);
+        grid.Children.Add(_subject);
+        grid.Children.Add(_preview);
         if (item.IsDeleted)
         {
             grid.Opacity = 0.55;
@@ -110,6 +120,8 @@ internal sealed class MessageRowView : UserControl
     internal string DateText => _date.Text ?? string.Empty;
 
     internal bool IsUnread => _dot.IsVisible;
+
+    internal Ellipse UnreadDot => _dot;
 
     internal bool IsDeleted => Item.IsDeleted;
 }

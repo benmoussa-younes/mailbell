@@ -160,7 +160,8 @@ public sealed class MailboxPresenterTests
         await presenter.MarkAllReadAsync();
 
         Assert.True(view.LastSnapshot!.Messages.Single().IsRead);
-        Assert.Equal(1, view.LastSnapshot.UnreadCount);
+        Assert.Equal(0, view.LastSnapshot.UnreadCount);
+        Assert.Equal(1, view.LastSnapshot.TotalCount);
     }
 
     [Fact]
@@ -612,6 +613,15 @@ public sealed class MailboxPresenterTests
         public global::Core.Results.Result<bool> Exists(string path) => _inner.Exists(path);
 
         public global::Core.Results.Result<IReadOnlyList<string>> ListFiles(string directory) => _inner.ListFiles(directory);
+
+        public global::Core.Results.Result<byte[]> ReadSlice(string path, long offset, long length, long maxBytes) =>
+            _inner.ReadSlice(path, offset, length, maxBytes);
+
+        public global::Core.Results.Result<global::Mailbell.Core.Sources.MailboxFileStatus> GetStatus(string path) =>
+            _inner.GetStatus(path);
+
+        public global::Core.Results.Result<IReadOnlyList<global::Mailbell.Core.Sources.MailboxDirectoryEntry>> ListEntries(string directory) =>
+            _inner.ListEntries(directory);
     }
 
     private static (MailboxPresenter Presenter, FakeMailboxView View, FakeMailboxFileSystem Files, FakeNotifier Notifier, MemoryStateStore Store) Create()

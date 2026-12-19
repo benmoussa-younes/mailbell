@@ -92,7 +92,7 @@ public static class HtmlTextConverter
         {
             builder.Append('\n');
         }
-        else if (string.Equals(name.ToString(), "li", StringComparison.OrdinalIgnoreCase) && !closing)
+        else if (name.Equals("li", StringComparison.OrdinalIgnoreCase) && !closing)
         {
             builder.Append("\n- ");
         }
@@ -106,7 +106,7 @@ public static class HtmlTextConverter
         name.Equals("head", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsLineBreak(ReadOnlySpan<char> name, bool closing) =>
-        (string.Equals(name.ToString(), "br", StringComparison.OrdinalIgnoreCase)) ||
+        name.Equals("br", StringComparison.OrdinalIgnoreCase) ||
         (closing && IsBlockElement(name));
 
     private static bool IsBlockElement(ReadOnlySpan<char> name) =>

@@ -1,26 +1,58 @@
 // SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Buffers;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
+using Core.Results;
+using Mailbell.Core.Model;
 
 namespace Mailbell.Core.Mbox;
 
 public static class MboxMessageParser
 {
+    public const int MaxHeaders = 512;
+
+    public const int MaxHeaderLineBytes = 64 * 1024;
+
+    public const int MaxMultipartParts = 128;
+
+    public const int MaxAttachments = 64;
+
     private const int MaxMultipartDepth = 3;
 
     public static ParsedMessage Parse(string sourcePath, RawMessage raw, ReadOnlySpan<byte> content)
     {
+        var result = TryParse(sourcePath, raw, content);
+        if (result.TryGetValue(out var parsed))
+        {
+            return parsed;
+        }
+
+        throw new InvalidOperationException(result.Error.Message);
+    }
+
+    public static Result<ParsedMessage> TryParse(string sourcePath, RawMessage raw, ReadOnlySpan<byte> content)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentNullException.ThrowIfNull(raw);
 
-        var bytes = content.ToArray();
-        var headers = ParseHeaders(bytes, out var bodyStart);
-        var body = bodyStart >= bytes.Length ? [] : bytes[bodyStart..];
-        var parts = new ParsedParts();
-        ParsePart(headers, body, 0, parts);
+        var headers = ParseHeaders(content, out var bodyStart, out var headerError);
+        if (headerError is not null)
+        {
+            return Result<ParsedMessage>.Failure(headerError);
+        }
 
+        var body = bodyStart >= content.Length ? ReadOnlySpan<byte>.Empty : content[bodyStart..];
+        var parts = new ParsedParts();
+        var totalParts = 0;
+        if (!TryParsePart(headers, body, 0, parts, ref totalParts, out var partError))
+        {
+            return Result<ParsedMessage>.Failure(partError!);
+        }
+
+        var messageIdHeader = HeaderValue(headers, "Message-Id");
         var from = HeaderValue(headers, "From");
         if (from.Length == 0)
         {
@@ -36,7 +68,9 @@ public static class MboxMessageParser
         string bodyText;
         if (parts.Plain is not null && !string.IsNullOrWhiteSpace(parts.Plain))
         {
-            bodyText = UnescapeFromLines(parts.Plain);
+            bodyText = parts.Plain.Contains(">From ", StringComparison.Ordinal)
+                ? UnescapeFromLines(parts.Plain)
+                : parts.Plain;
         }
         else if (parts.Html is not null)
         {
@@ -48,25 +82,22 @@ public static class MboxMessageParser
             bodyText = "(no text content)";
         }
 
-        var normalizedBody = bodyText
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace('\r', '\n')
-            .TrimEnd();
+        var normalizedBody = NormalizeBody(bodyText);
         var resolvedFrom = from.Length == 0 ? "Unknown sender" : from;
         var resolvedTo = to.Length == 0 ? "Undisclosed recipients" : to;
         var resolvedSubject = subject.Length == 0 ? "(no subject)" : subject;
-        var canonicalKey = MessageIdentity.Canonical(
-            HeaderValue(headers, "Message-Id"),
+        var messageId = MessageIdentity.ComputeParsed(
+            sourcePath,
+            messageIdHeader,
             resolvedFrom,
             resolvedTo,
             resolvedSubject,
             dateText,
-            normalizedBody);
-        var messageId = MessageIdentity.Compute(sourcePath, canonicalKey);
+            normalizedBody,
+            0);
 
-        return new ParsedMessage(
+        return Result<ParsedMessage>.Success(new ParsedMessage(
             messageId,
-            canonicalKey,
             resolvedFrom,
             resolvedTo,
             resolvedSubject,
@@ -74,27 +105,53 @@ public static class MboxMessageParser
             normalizedBody,
             parts.Attachments,
             htmlConverted,
-            raw.Length);
+            raw.Length,
+            dateText,
+            messageIdHeader));
     }
 
-    private static Dictionary<string, string> ParseHeaders(byte[] content, out int bodyStart)
+    private static string NormalizeBody(string text)
     {
+        if (text.IndexOf('\r') < 0)
+        {
+            var end = text.Length;
+            while (end > 0 && char.IsWhiteSpace(text[end - 1]))
+            {
+                end--;
+            }
+
+            return end == text.Length ? text : text[..end];
+        }
+
+        return text
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .TrimEnd();
+    }
+
+    private static Dictionary<string, string> ParseHeaders(
+        ReadOnlySpan<byte> content,
+        out int bodyStart,
+        out CoreError? error)
+    {
+        error = null;
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var index = 0;
+        var lineCount = 0;
         string? currentName = null;
         var currentValue = new StringBuilder();
 
         while (index < content.Length)
         {
-            var newline = Array.IndexOf(content, (byte)'\n', index);
-            var lineEnd = newline < 0 ? content.Length : newline;
+            var newline = content[index..].IndexOf((byte)'\n');
+            var lineEnd = newline < 0 ? content.Length : index + newline;
             var lineLength = lineEnd - index;
             if (lineLength > 0 && content[lineEnd - 1] == (byte)'\r')
             {
                 lineLength--;
             }
 
-            var next = newline < 0 ? content.Length : newline + 1;
+            var next = newline < 0 ? content.Length : lineEnd + 1;
             if (lineLength == 0)
             {
                 Commit(headers, currentName, currentValue);
@@ -102,7 +159,17 @@ public static class MboxMessageParser
                 return headers;
             }
 
-            var line = Encoding.Latin1.GetString(content, index, lineLength);
+            lineCount++;
+            if (lineCount > MaxHeaders || lineLength > MaxHeaderLineBytes)
+            {
+                bodyStart = content.Length;
+                error = new CoreError(
+                    MailboxErrorCodes.MessageMalformed,
+                    "The message headers exceed the parser limit and were skipped.");
+                return headers;
+            }
+
+            var line = Encoding.Latin1.GetString(content.Slice(index, lineLength));
             if (line[0] is ' ' or '\t')
             {
                 if (currentName is not null)
@@ -191,7 +258,8 @@ public static class MboxMessageParser
 
     private static string UnescapeFromLines(string text)
     {
-        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = normalized.Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
             var line = lines[index];
@@ -230,12 +298,15 @@ public static class MboxMessageParser
         return string.Empty;
     }
 
-    private static void ParsePart(
+    private static bool TryParsePart(
         Dictionary<string, string> headers,
-        byte[] body,
+        ReadOnlySpan<byte> body,
         int depth,
-        ParsedParts parts)
+        ParsedParts parts,
+        ref int totalParts,
+        out CoreError? error)
     {
+        error = null;
         var contentType = HeaderValue(headers, "Content-Type");
         var (mediaType, parameters) = ParseMediaType(contentType);
         var disposition = HeaderValue(headers, "Content-Disposition");
@@ -244,8 +315,7 @@ public static class MboxMessageParser
 
         if (string.Equals(dispositionType, "attachment", StringComparison.OrdinalIgnoreCase))
         {
-            AddAttachment(parts, fileName, mediaType);
-            return;
+            return TryAddAttachment(parts, fileName, mediaType, out error);
         }
 
         if (mediaType.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) && depth < MaxMultipartDepth)
@@ -253,28 +323,45 @@ public static class MboxMessageParser
             var boundary = Parameter(parameters, "boundary");
             if (string.IsNullOrEmpty(boundary))
             {
-                return;
+                return true;
             }
 
-            foreach (var part in SplitMultipart(body, boundary))
+            var ranges = new List<(int Start, int Length)>();
+            if (!TrySplitMultipart(body, boundary, ranges, ref totalParts, out error))
             {
-                var partHeaders = ParseHeaders(part, out var partBodyStart);
-                var partBody = partBodyStart >= part.Length ? [] : part[partBodyStart..];
-                ParsePart(partHeaders, partBody, depth + 1, parts);
+                return false;
             }
 
-            return;
+            foreach (var range in ranges)
+            {
+                var part = body.Slice(range.Start, range.Length);
+                var partHeaders = ParseHeaders(part, out var partBodyStart, out var headerError);
+                if (headerError is not null)
+                {
+                    error = headerError;
+                    return false;
+                }
+
+                var partBody = partBodyStart >= part.Length ? ReadOnlySpan<byte>.Empty : part[partBodyStart..];
+                if (!TryParsePart(partHeaders, partBody, depth + 1, parts, ref totalParts, out error))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         var transferEncoding = HeaderValue(headers, "Content-Transfer-Encoding");
-        var decoded = DecodeBody(body, transferEncoding);
+        var decoded = DecodeBody(body, transferEncoding, out var owned);
         var charset = Parameter(parameters, "charset");
         var text = TextDecoder.Decode(decoded, charset);
+        _ = owned;
 
         if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase))
         {
             parts.Html ??= text;
-            return;
+            return true;
         }
 
         if (mediaType.Length == 0 ||
@@ -284,65 +371,109 @@ public static class MboxMessageParser
                 !mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) &&
                 fileName is not null)
             {
-                AddAttachment(parts, fileName, mediaType);
-                return;
+                return TryAddAttachment(parts, fileName, mediaType, out error);
             }
 
             parts.Plain ??= text;
-            return;
+            return true;
         }
 
-        AddAttachment(parts, fileName, mediaType);
+        return TryAddAttachment(parts, fileName, mediaType, out error);
     }
 
-    private static void AddAttachment(ParsedParts parts, string? fileName, string mediaType)
+    private static bool TryAddAttachment(
+        ParsedParts parts,
+        string? fileName,
+        string mediaType,
+        out CoreError? error)
     {
+        error = null;
+        if (parts.Attachments.Count >= MaxAttachments)
+        {
+            error = new CoreError(
+                MailboxErrorCodes.MessageMalformed,
+                "The message has too many attachments and was skipped.");
+            return false;
+        }
+
         var name = string.IsNullOrWhiteSpace(fileName)
             ? string.IsNullOrWhiteSpace(mediaType) ? "attachment" : mediaType
             : fileName;
         parts.Attachments.Add(name);
+        return true;
     }
 
-    private static byte[] DecodeBody(byte[] body, string transferEncoding)
+    private static ReadOnlySpan<byte> DecodeBody(
+        ReadOnlySpan<byte> body,
+        string transferEncoding,
+        out byte[]? owned)
     {
+        owned = null;
         if (string.Equals(transferEncoding, "base64", StringComparison.OrdinalIgnoreCase))
         {
-            var builder = new StringBuilder(body.Length);
-            foreach (var value in body)
-            {
-                if (!char.IsWhiteSpace((char)value))
-                {
-                    builder.Append((char)value);
-                }
-            }
-
-            try
-            {
-                return Convert.FromBase64String(builder.ToString());
-            }
-            catch (FormatException)
-            {
-                return body;
-            }
+            return DecodeBase64(body, out owned);
         }
 
         if (string.Equals(transferEncoding, "quoted-printable", StringComparison.OrdinalIgnoreCase))
         {
-            return DecodeQuotedPrintable(body);
+            return DecodeQuotedPrintable(body, out owned);
         }
 
         return body;
     }
 
-    private static byte[] DecodeQuotedPrintable(byte[] body)
+    private static ReadOnlySpan<byte> DecodeBase64(ReadOnlySpan<byte> body, out byte[]? owned)
     {
-        var output = new List<byte>(body.Length);
+        owned = null;
+        var rented = ArrayPool<byte>.Shared.Rent(Math.Max(body.Length, 1));
+        try
+        {
+            var count = 0;
+            foreach (var value in body)
+            {
+                if (!char.IsWhiteSpace((char)value))
+                {
+                    rented[count++] = value;
+                }
+            }
+
+            var decoded = new byte[Base64.GetMaxDecodedFromUtf8Length(count)];
+            var status = Base64.DecodeFromUtf8(
+                rented.AsSpan(0, count),
+                decoded,
+                out var consumed,
+                out var written,
+                isFinalBlock: true);
+            if (status != OperationStatus.Done || consumed != count)
+            {
+                return body;
+            }
+
+            owned = written == decoded.Length ? decoded : decoded[..written];
+            return owned;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static ReadOnlySpan<byte> DecodeQuotedPrintable(ReadOnlySpan<byte> body, out byte[]? owned)
+    {
+        owned = null;
+        if (body.IndexOf((byte)'=') < 0)
+        {
+            return body;
+        }
+
+        var output = new byte[body.Length];
+        var written = 0;
         for (var index = 0; index < body.Length; index++)
         {
             var value = body[index];
             if (value != (byte)'=')
             {
-                output.Add(value);
+                output[written++] = value;
                 continue;
             }
 
@@ -364,16 +495,17 @@ public static class MboxMessageParser
                 var low = TextDecoder.HexValue((char)body[index + 2]);
                 if (high >= 0 && low >= 0)
                 {
-                    output.Add((byte)((high << 4) | low));
+                    output[written++] = (byte)((high << 4) | low);
                     index += 2;
                     continue;
                 }
             }
 
-            output.Add(value);
+            output[written++] = value;
         }
 
-        return [.. output];
+        owned = output[..written];
+        return owned;
     }
 
     private static (string MediaType, Dictionary<string, string> Parameters) ParseMediaType(string value)
@@ -446,9 +578,14 @@ public static class MboxMessageParser
         return parameters.TryGetValue(name, out var value) ? value : null;
     }
 
-    private static List<byte[]> SplitMultipart(byte[] body, string boundary)
+    private static bool TrySplitMultipart(
+        ReadOnlySpan<byte> body,
+        string boundary,
+        List<(int Start, int Length)> parts,
+        ref int totalParts,
+        out CoreError? error)
     {
-        var parts = new List<byte[]>();
+        error = null;
         var marker = Encoding.UTF8.GetBytes(string.Concat("--", boundary));
         var index = 0;
         var partStart = -1;
@@ -456,23 +593,32 @@ public static class MboxMessageParser
 
         while (index < body.Length && !finished)
         {
-            var newline = Array.IndexOf(body, (byte)'\n', index);
-            var lineEnd = newline < 0 ? body.Length : newline;
+            var newline = body[index..].IndexOf((byte)'\n');
+            var lineEnd = newline < 0 ? body.Length : index + newline;
             var lineLength = lineEnd - index;
             if (lineLength > 0 && body[lineEnd - 1] == (byte)'\r')
             {
                 lineLength--;
             }
 
-            var next = newline < 0 ? body.Length : newline + 1;
+            var next = newline < 0 ? body.Length : lineEnd + 1;
             if (lineLength >= marker.Length &&
-                body.AsSpan(index, marker.Length).SequenceEqual(marker))
+                body.Slice(index, marker.Length).SequenceEqual(marker))
             {
-                var rest = body.AsSpan(index + marker.Length, lineLength - marker.Length);
+                var rest = body.Slice(index + marker.Length, lineLength - marker.Length);
                 var isClosing = rest.Length >= 2 && rest[0] == (byte)'-' && rest[1] == (byte)'-';
                 if (partStart >= 0)
                 {
-                    parts.Add(body[partStart..index]);
+                    if (totalParts >= MaxMultipartParts)
+                    {
+                        error = new CoreError(
+                            MailboxErrorCodes.MessageMalformed,
+                            "The multipart message exceeds the part limit and was skipped.");
+                        return false;
+                    }
+
+                    parts.Add((partStart, index - partStart));
+                    totalParts++;
                 }
 
                 if (isClosing)
@@ -492,7 +638,7 @@ public static class MboxMessageParser
             }
         }
 
-        return parts;
+        return true;
     }
 
     private sealed class ParsedParts

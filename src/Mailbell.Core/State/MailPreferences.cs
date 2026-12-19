@@ -6,4 +6,6 @@ namespace Mailbell.Core.State;
 public sealed class MailPreferences
 {
     public bool NotificationsEnabled { get; set; } = true;
+
+    public List<string> MutedSources { get; set; } = [];
 }

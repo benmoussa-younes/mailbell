@@ -1,3 +1,14 @@
+mailbell (0.2.0-1) unstable; urgency=medium
+
+  * Add read-only Maildir support (~/Maildir and ~/.maildir with Maildir++
+    dot folders), stable ids, source selector/filter and per-source mute.
+  * Performance and memory: indexed single-pass search, scan caching and
+    dirty-only state saves, virtualized message list, bounded parser.
+  * Security and correctness: owner-only bounded preferences/state, notification
+    sanitizing and D-Bus lifecycle, parser budgets, truncation/state fixes.
+
+ -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Sat, 19 Dec 2026 12:00:00 +0000
+
 mailbell (0.1.0-1) unstable; urgency=medium
 
   * Initial release of Mail Bell, the desktop viewer for local system and

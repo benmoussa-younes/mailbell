@@ -19,7 +19,7 @@ internal sealed class ReaderPane : UserControl
     private readonly TextBlock _to;
     private readonly TextBlock _date;
     private readonly TextBlock _attachments;
-    private readonly TextBox _body;
+    private readonly SelectableTextBlock _body;
     private readonly Button _back;
 
     internal ReaderPane()
@@ -39,14 +39,13 @@ internal sealed class ReaderPane : UserControl
             TextWrapping = TextWrapping.Wrap,
             IsVisible = false,
         };
-        _body = new TextBox
+        _body = new SelectableTextBlock
         {
-            IsReadOnly = true,
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             Classes = { "editor" },
             MinHeight = 200,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
         };
         AutomationProperties.SetName(_body, "Message body");
 
@@ -115,6 +114,13 @@ internal sealed class ReaderPane : UserControl
     {
         if (model is null)
         {
+            _subject.Text = string.Empty;
+            _from.Text = string.Empty;
+            _to.Text = string.Empty;
+            _date.Text = string.Empty;
+            _body.Text = string.Empty;
+            _attachments.Text = string.Empty;
+            _attachments.IsVisible = false;
             _content.IsVisible = false;
             _placeholder.IsVisible = true;
             return;

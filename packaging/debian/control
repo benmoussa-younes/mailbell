@@ -10,12 +10,13 @@ Rules-Requires-Root: no
 Package: mailbell
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext6, libxrandr2, libxi6, libxcursor1
-Description: desktop viewer for local system and home mbox mail
- Mail Bell is a lightweight desktop viewer for local mbox mail on Debian.
- It discovers system and home mailboxes, lists and searches messages, renders
- their text as plain text and remembers read and hidden state in an owner-only
- state file.
+Description: desktop viewer for local system and home mbox and Maildir mail
+ Mail Bell is a lightweight desktop viewer for local mbox and Maildir mail on
+ Debian. It discovers system and home mailboxes, lists and searches messages,
+ renders their text as plain text and remembers read and hidden state in an
+ owner-only state file.
  .
- The mbox is never locked or rewritten, the application runs unprivileged,
- never sends mail and never uses the network. New unread mail raises one
- session-bus notification per scan.
+ Mail files are never locked or rewritten, Maildir files are never moved or
+ renamed, the application runs unprivileged, never sends mail and never uses
+ the network. New unread mail raises one session-bus notification per source
+ after the first baseline scan.

@@ -386,12 +386,13 @@ public sealed class ViewTests
         {
             var view = new MailbellView();
             view.ShowSnapshot(Snapshot(searchText: "audit"));
+            var itemsSource = view.MessageList.ItemsSource;
             view.SearchBox.CaretIndex = 3;
-            var row = view.MessageRows[0];
 
             view.ShowSnapshot(Snapshot(searchText: "audit", status: "Last scan 07:58:06"));
 
-            Assert.Same(row, view.MessageRows[0]);
+            Assert.Same(itemsSource, view.MessageList.ItemsSource);
+            Assert.Equal("Security update", view.MessageItems[0].Subject);
             Assert.Equal("audit", view.SearchBox.Text);
             Assert.Equal(3, view.SearchBox.CaretIndex);
             Assert.Equal("Last scan 07:58:06", view.StatusText);
@@ -503,10 +504,10 @@ public sealed class ViewTests
             view.RefreshRequested += () => refreshed++;
             view.MarkAllReadRequested += () => markedAll++;
             view.ShowDeletedToggled += () => showDeleted++;
-            view.MarkReadRequested += id => markedRead = id;
-            view.MarkUnreadRequested += id => markedUnread = id;
-            view.DeleteRequested += id => deleted = id;
-            view.RestoreRequested += id => restored = id;
+            view.MarkReadRequested += ids => markedRead = ids[0];
+            view.MarkUnreadRequested += ids => markedUnread = ids[0];
+            view.DeleteRequested += ids => deleted = ids[0];
+            view.RestoreRequested += ids => restored = ids[0];
             view.ShowSnapshot(Snapshot(selectedMessageId: "first"));
 
             Click(view.RefreshButton);
@@ -727,7 +728,7 @@ public sealed class ViewTests
         {
             var view = new MailbellView();
             var hidden = new List<string>();
-            view.DeleteRequested += id => hidden.Add(id);
+            view.DeleteRequested += ids => hidden.AddRange(ids);
             view.ShowSnapshot(Snapshot());
             Click(view.SelectAllButton);
 

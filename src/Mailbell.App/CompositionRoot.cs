@@ -36,7 +36,8 @@ public sealed class CompositionRoot
             platformFiles);
         PreferencesStore = new JsonPreferencesStore(
             host.Paths.ConfigFile("preferences.json"),
-            new HardenedAtomicFileWriterFactory());
+            new HardenedAtomicFileWriterFactory(),
+            platformFiles);
         Preferences = PreferencesStore.Load();
         if (host.Notifier is DesktopSystemNotifier desktopNotifier)
         {
