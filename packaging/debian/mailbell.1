@@ -1,22 +1,28 @@
-.TH MAILBELL 1 "2026-12-17" "Mail Bell 0.1.0" "User Commands"
+.TH MAILBELL 1 "2026-12-19" "Mail Bell 0.2.0" "User Commands"
 .SH NAME
-mailbell \- read local system and home mbox mail on Debian
+mailbell \- read local system and home mbox and Maildir mail on Debian
 .SH SYNOPSIS
 .B mailbell
 .SH DESCRIPTION
 Mail Bell is a lightweight desktop application that lists and reads local
-mbox mail. It discovers /var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox and ~/Mailbox,
-lists and searches messages, renders their text and remembers read state and
-hidden message ids in $XDG_STATE_HOME/benmoussa/mailbell/state.json.
+mail. It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox
+and ~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including
+Maildir++ dot folders), lists and searches messages, renders their text and
+remembers read state and hidden message ids in
+$XDG_STATE_HOME/benmoussa/mailbell/state.json.
 .PP
-The mbox is opened read-only and no-follow. Mail Bell never sends mail, never
-uses the network and never modifies an mbox file; hiding a message is logical
-and reversible. New unread mail raises one session-bus notification per scan
-after the first baseline scan.
+mbox and Maildir files are opened read-only and no-follow. Mail Bell never
+sends mail, never uses the network and never modifies mail files; hiding a
+message is logical and reversible. New unread mail raises one session-bus
+notification per source after the first baseline scan; notifications can be
+muted per source in Preferences.
 .SH FILES
 .TP
 .I $XDG_STATE_HOME/benmoussa/mailbell/state.json
 Owner-only read, known and hidden message identifiers.
+.TP
+.I $XDG_CONFIG_HOME/benmoussa/mailbell/preferences.json
+Owner-only notification preferences and muted source paths.
 .SH EXIT STATUS
 0 on success, 1 on a startup failure, 2 on an unexpected argument.
 .SH AUTHOR

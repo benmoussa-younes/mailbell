@@ -2,11 +2,11 @@
 Type=Application
 Name=Mail Bell
 GenericName=Local Mail
-Comment=Read local system and home mbox mail
+Comment=Read local system and home mbox and Maildir mail
 Exec=mailbell
 Icon=mailbell
 StartupWMClass=mailbell
 Terminal=false
 Categories=Network;Email;
-Keywords=Mail;Mbox;Local;System;Notifications;
+Keywords=Mail;Mbox;Maildir;Local;System;Notifications;
 StartupNotify=true

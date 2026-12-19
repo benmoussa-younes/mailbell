@@ -40,28 +40,28 @@ internal sealed class SourceRowView : UserControl
         _badgeText = new TextBlock
         {
             Text = item.UnreadCount.ToString(CultureInfo.InvariantCulture),
-            Foreground = ThemeResources.ResolveBrush("PrimaryForegroundBrush"),
             FontSize = 11,
             FontWeight = Avalonia.Media.FontWeight.SemiBold,
         };
+        ThemeResources.Bind(_badgeText, TextBlock.ForegroundProperty, "PrimaryForegroundBrush");
         _badge = new Border
         {
-            Background = ThemeResources.ResolveBrush("PrimaryBrush"),
             CornerRadius = new Avalonia.CornerRadius(9),
             Padding = new Avalonia.Thickness(6, 1),
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = item.UnreadCount > 0,
             Child = _badgeText,
         };
+        ThemeResources.Bind(_badge, Border.BackgroundProperty, "PrimaryBrush");
         _warning = new TextBlock
         {
             Text = "!",
-            Foreground = ThemeResources.ResolveBrush("WarningBrush"),
             FontWeight = Avalonia.Media.FontWeight.Bold,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Avalonia.Thickness(0, 0, 6, 0),
             IsVisible = item.HasError,
         };
+        ThemeResources.Bind(_warning, TextBlock.ForegroundProperty, "WarningBrush");
         if (item.Error is not null)
         {
             ToolTip.SetTip(_warning, item.Error);
@@ -103,6 +103,10 @@ internal sealed class SourceRowView : UserControl
     internal string? WarningText => ToolTip.GetTip(_warning) as string;
 
     internal bool IsBadgeVisible => _badge.IsVisible;
+
+    internal Border Badge => _badge;
+
+    internal TextBlock WarningIndicator => _warning;
 
     internal string BadgeText => _badgeText.Text ?? string.Empty;
 }

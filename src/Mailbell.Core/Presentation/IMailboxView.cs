@@ -15,13 +15,13 @@ public interface IMailboxView : IView
 
     event Action<string> SearchChanged;
 
-    event Action<string> MarkReadRequested;
+    event Action<IReadOnlyList<string>> MarkReadRequested;
 
-    event Action<string> MarkUnreadRequested;
+    event Action<IReadOnlyList<string>> MarkUnreadRequested;
 
-    event Action<string> DeleteRequested;
+    event Action<IReadOnlyList<string>> DeleteRequested;
 
-    event Action<string> RestoreRequested;
+    event Action<IReadOnlyList<string>> RestoreRequested;
 
     event Action MarkAllReadRequested;
 

@@ -13,30 +13,183 @@ namespace Mailbell.Core.Tests.Fakes;
 
 internal sealed class FakeMailboxFileSystem : IMailboxFileSystem
 {
+    private readonly Dictionary<string, long> _versions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _inodes = new(StringComparer.Ordinal);
+    private long _nextVersion = 1;
+    private long _nextInode = 1;
+
     internal Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
 
     internal Dictionary<string, List<string>> Directories { get; } = new(StringComparer.Ordinal);
 
+    internal HashSet<string> DirectorySet { get; } = new(StringComparer.Ordinal);
+
+    internal HashSet<string> SymbolicLinks { get; } = new(StringComparer.Ordinal);
+
     internal HashSet<string> Unreadable { get; } = new(StringComparer.Ordinal);
 
-    internal void SetFile(string path, string content) =>
-        Files[path] = System.Text.Encoding.UTF8.GetBytes(content);
+    internal int ReadCalls { get; private set; }
+
+    internal int SliceCalls { get; private set; }
+
+    internal long BytesRead { get; private set; }
+
+    internal List<string> ReadPaths { get; } = [];
+
+    internal void ResetCounts()
+    {
+        ReadCalls = 0;
+        SliceCalls = 0;
+        BytesRead = 0;
+        ReadPaths.Clear();
+    }
+
+    internal void SetFile(string path, string content)
+    {
+        var data = System.Text.Encoding.UTF8.GetBytes(content);
+        Files[path] = data;
+        _inodes.TryAdd(path, _nextInode++);
+        _versions[path] = NextVersion();
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Bump(directory);
+        }
+    }
+
+    internal void AddDirectory(string directory)
+    {
+        if (DirectorySet.Add(directory))
+        {
+            _versions[directory] = NextVersion();
+        }
+
+        var parent = Path.GetDirectoryName(directory);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            DirectorySet.Add(parent);
+            if (!Directories.TryGetValue(parent, out var entries))
+            {
+                entries = [];
+                Directories[parent] = entries;
+            }
+
+            var name = Path.GetFileName(directory);
+            if (!entries.Contains(name))
+            {
+                entries.Add(name);
+            }
+
+            Bump(parent);
+        }
+    }
 
     internal void AddFile(string directory, string name, string content)
     {
+        AddDirectory(directory);
         var path = Path.Combine(directory, name);
         Files[path] = System.Text.Encoding.UTF8.GetBytes(content);
+        _inodes.TryAdd(path, _nextInode++);
+        _versions[path] = NextVersion();
         if (!Directories.TryGetValue(directory, out var entries))
         {
             entries = [];
             Directories[directory] = entries;
         }
 
-        entries.Add(name);
+        if (!entries.Contains(name))
+        {
+            entries.Add(name);
+        }
+
+        Bump(directory);
+    }
+
+    internal void AddSymbolicLink(string directory, string name)
+    {
+        AddDirectory(directory);
+        var path = Path.Combine(directory, name);
+        SymbolicLinks.Add(path);
+        if (!Directories.TryGetValue(directory, out var entries))
+        {
+            entries = [];
+            Directories[directory] = entries;
+        }
+
+        if (!entries.Contains(name))
+        {
+            entries.Add(name);
+        }
+
+        Bump(directory);
+    }
+
+    internal void RemoveFile(string path)
+    {
+        Files.Remove(path);
+        _versions.Remove(path);
+        _inodes.Remove(path);
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            var name = Path.GetFileName(path);
+            if (Directories.TryGetValue(directory, out var entries))
+            {
+                entries.Remove(name);
+            }
+
+            Bump(directory);
+        }
+    }
+
+    internal void MoveFile(string source, string destination)
+    {
+        if (Files.TryGetValue(source, out var data))
+        {
+            var sourceDirectory = Path.GetDirectoryName(source);
+            var destinationDirectory = Path.GetDirectoryName(destination);
+            var version = _versions.GetValueOrDefault(source, NextVersion());
+            var inode = _inodes.GetValueOrDefault(source, _nextInode++);
+            Files.Remove(source);
+            _versions.Remove(source);
+            _inodes.Remove(source);
+            Files[destination] = data;
+            _versions[destination] = version;
+            _inodes[destination] = inode;
+            if (!string.IsNullOrEmpty(sourceDirectory))
+            {
+                if (Directories.TryGetValue(sourceDirectory, out var entries))
+                {
+                    entries.Remove(Path.GetFileName(source));
+                }
+
+                Bump(sourceDirectory);
+            }
+
+            if (!string.IsNullOrEmpty(destinationDirectory))
+            {
+                AddDirectory(destinationDirectory);
+                if (!Directories.TryGetValue(destinationDirectory, out var entries))
+                {
+                    entries = [];
+                    Directories[destinationDirectory] = entries;
+                }
+
+                var name = Path.GetFileName(destination);
+                if (!entries.Contains(name))
+                {
+                    entries.Add(name);
+                }
+
+                Bump(destinationDirectory);
+            }
+        }
     }
 
     public Result<byte[]> ReadAllBytes(string path, long maxBytes)
     {
+        ReadCalls++;
+        ReadPaths.Add(path);
         if (Unreadable.Contains(path) || !Files.TryGetValue(path, out var data))
         {
             return Result<byte[]>.Failure(new CoreError(
@@ -51,17 +204,129 @@ internal sealed class FakeMailboxFileSystem : IMailboxFileSystem
                 "The source is too large."));
         }
 
+        BytesRead += data.Length;
         return Result<byte[]>.Success(data.ToArray());
     }
 
+    public Result<byte[]> ReadSlice(string path, long offset, long length, long maxBytes)
+    {
+        ReadCalls++;
+        SliceCalls++;
+        ReadPaths.Add(path);
+        if (Unreadable.Contains(path) || !Files.TryGetValue(path, out var data))
+        {
+            return Result<byte[]>.Failure(new CoreError(
+                MailboxErrorCodes.SourceUnreadable,
+                "The source is not readable."));
+        }
+
+        if (data.Length > maxBytes || length > maxBytes || offset < 0 || offset > data.Length || length > data.Length - offset)
+        {
+            return Result<byte[]>.Failure(new CoreError(
+                MailboxErrorCodes.SourceUnreadable,
+                "The source changed while reading."));
+        }
+
+        BytesRead += length;
+        return Result<byte[]>.Success(data.AsSpan((int)offset, (int)length).ToArray());
+    }
+
     public Result<bool> Exists(string path) =>
-        Result<bool>.Success(Files.ContainsKey(path));
+        Result<bool>.Success(Files.ContainsKey(path) || DirectorySet.Contains(path) || Directories.ContainsKey(path) || SymbolicLinks.Contains(path));
+
+    public Result<MailboxFileStatus> GetStatus(string path)
+    {
+        if (Unreadable.Contains(path))
+        {
+            return Result<MailboxFileStatus>.Success(new MailboxFileStatus(
+                MailboxEntryKind.Other,
+                0,
+                NextVersion(),
+                0,
+                0));
+        }
+
+        if (SymbolicLinks.Contains(path))
+        {
+            return Result<MailboxFileStatus>.Success(new MailboxFileStatus(MailboxEntryKind.SymbolicLink, 0, 0, 0, 0));
+        }
+
+        if (Files.TryGetValue(path, out var data))
+        {
+            return Result<MailboxFileStatus>.Success(new MailboxFileStatus(
+                MailboxEntryKind.RegularFile,
+                data.Length,
+                _versions.GetValueOrDefault(path, 1),
+                _inodes.GetValueOrDefault(path, 1),
+                1));
+        }
+
+        if (DirectorySet.Contains(path) || Directories.ContainsKey(path))
+        {
+            return Result<MailboxFileStatus>.Success(new MailboxFileStatus(
+                MailboxEntryKind.Directory,
+                0,
+                _versions.GetValueOrDefault(path, 1),
+                StableHash(path),
+                1));
+        }
+
+        return Result<MailboxFileStatus>.Success(new MailboxFileStatus(MailboxEntryKind.Missing, 0, 0, 0, 0));
+    }
 
     public Result<IReadOnlyList<string>> ListFiles(string directory) =>
         Result<IReadOnlyList<string>>.Success(
             Directories.TryGetValue(directory, out var names)
                 ? [.. names.Select(name => Path.Combine(directory, name))]
                 : []);
+
+    public Result<IReadOnlyList<MailboxDirectoryEntry>> ListEntries(string directory)
+    {
+        if (!Directories.TryGetValue(directory, out var names))
+        {
+            return Result<IReadOnlyList<MailboxDirectoryEntry>>.Success([]);
+        }
+
+        var entries = new List<MailboxDirectoryEntry>(names.Count);
+        foreach (var name in names)
+        {
+            var path = Path.Combine(directory, name);
+            var kind = SymbolicLinks.Contains(path)
+                ? MailboxEntryKind.SymbolicLink
+                : Files.ContainsKey(path)
+                    ? MailboxEntryKind.RegularFile
+                    : DirectorySet.Contains(path) || Directories.ContainsKey(path)
+                        ? MailboxEntryKind.Directory
+                        : MailboxEntryKind.Other;
+            entries.Add(new MailboxDirectoryEntry(name, kind));
+        }
+
+        return Result<IReadOnlyList<MailboxDirectoryEntry>>.Success(entries);
+    }
+
+    private long NextVersion() => _nextVersion++;
+
+    private void Bump(string path)
+    {
+        _versions[path] = NextVersion();
+        var current = Path.GetDirectoryName(path);
+        while (!string.IsNullOrEmpty(current))
+        {
+            _versions[current] = NextVersion();
+            current = Path.GetDirectoryName(current);
+        }
+    }
+
+    private static long StableHash(string value)
+    {
+        var hash = 17L;
+        foreach (var character in value)
+        {
+            hash = (hash * 31) + character;
+        }
+
+        return Math.Abs(hash);
+    }
 }
 
 internal sealed class MemoryStateStore : IMailboxStateStore
@@ -153,13 +418,13 @@ internal sealed class FakeMailboxView : IMailboxView
 
     public event Action<string>? SearchChanged;
 
-    public event Action<string>? MarkReadRequested;
+    public event Action<IReadOnlyList<string>>? MarkReadRequested;
 
-    public event Action<string>? MarkUnreadRequested;
+    public event Action<IReadOnlyList<string>>? MarkUnreadRequested;
 
-    public event Action<string>? DeleteRequested;
+    public event Action<IReadOnlyList<string>>? DeleteRequested;
 
-    public event Action<string>? RestoreRequested;
+    public event Action<IReadOnlyList<string>>? RestoreRequested;
 
     public event Action? MarkAllReadRequested;
 
@@ -195,13 +460,13 @@ internal sealed class FakeMailboxView : IMailboxView
 
     internal void RaiseSearchChanged(string text) => SearchChanged?.Invoke(text);
 
-    internal void RaiseMarkRead(string id) => MarkReadRequested?.Invoke(id);
+    internal void RaiseMarkRead(string id) => MarkReadRequested?.Invoke([id]);
 
-    internal void RaiseMarkUnread(string id) => MarkUnreadRequested?.Invoke(id);
+    internal void RaiseMarkUnread(string id) => MarkUnreadRequested?.Invoke([id]);
 
-    internal void RaiseDelete(string id) => DeleteRequested?.Invoke(id);
+    internal void RaiseDelete(string id) => DeleteRequested?.Invoke([id]);
 
-    internal void RaiseRestore(string id) => RestoreRequested?.Invoke(id);
+    internal void RaiseRestore(string id) => RestoreRequested?.Invoke([id]);
 
     internal void RaiseMarkAllRead() => MarkAllReadRequested?.Invoke();
 

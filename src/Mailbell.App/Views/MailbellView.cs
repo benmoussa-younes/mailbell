@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -23,6 +24,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
 {
     private const double NarrowWidth = 860;
 
+    private readonly ComboBox _sourceSelector;
     private readonly ListBox _messageList;
     private readonly EmptyState _messageEmpty;
     private readonly ReaderPane _reader;
@@ -49,6 +51,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
     private readonly GridSplitter _splitter;
     private IViewHost? _host;
     private IReadOnlyList<MailMessageItem> _messages = [];
+    private IReadOnlyList<MailSourceItem> _sourceItems = [];
     private MailboxViewSnapshot? _snapshot;
     private string? _appliedSourcePath;
     private string? _appliedMessageId;
@@ -60,6 +63,23 @@ internal sealed class MailbellView : UserControl, IMailboxView
     {
         _unreadText = new TextBlock { Classes = { "heading" } };
         _statusText = new TextBlock { Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center };
+
+        _sourceSelector = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(8, 8, 8, 0),
+            ItemTemplate = new FuncDataTemplate<MailSourceItem>((item, _) => item is null ? new Panel() : new SourceRowView(item)),
+        };
+        AutomationProperties.SetName(_sourceSelector, "Mail source");
+        _sourceSelector.SelectionChanged += (_, _) =>
+        {
+            if (_suspend || _sourceSelector.SelectedItem is not MailSourceItem item)
+            {
+                return;
+            }
+
+            SourceSelected?.Invoke(item.IsAll ? null : item.Path);
+        };
 
         _search = new TextBox
         {
@@ -86,10 +106,10 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
         _refreshButton = CreateToolButton("MailbellIconRefresh", "Refresh mail", () => RefreshRequested?.Invoke());
         _refreshButton.IsEnabled = true;
-        _markReadButton = CreateToolButton("MailbellIconMarkRead", "Mark read", () => RaiseForSelected(id => MarkReadRequested?.Invoke(id)));
-        _markUnreadButton = CreateToolButton("MailbellIconMarkUnread", "Mark unread", () => RaiseForSelected(id => MarkUnreadRequested?.Invoke(id)));
-        _deleteButton = CreateToolButton("MailbellIconDelete", "Hide message", () => RaiseForSelected(id => DeleteRequested?.Invoke(id)));
-        _restoreButton = CreateToolButton("MailbellIconRestore", "Restore message", () => RaiseForSelected(id => RestoreRequested?.Invoke(id)));
+        _markReadButton = CreateToolButton("MailbellIconMarkRead", "Mark read", () => RaiseForSelected(ids => MarkReadRequested?.Invoke(ids)));
+        _markUnreadButton = CreateToolButton("MailbellIconMarkUnread", "Mark unread", () => RaiseForSelected(ids => MarkUnreadRequested?.Invoke(ids)));
+        _deleteButton = CreateToolButton("MailbellIconDelete", "Hide message", () => RaiseForSelected(ids => DeleteRequested?.Invoke(ids)));
+        _restoreButton = CreateToolButton("MailbellIconRestore", "Restore message", () => RaiseForSelected(ids => RestoreRequested?.Invoke(ids)));
         _markAllButton = CreateToolButton("MailbellIconMarkAllRead", "Mark all read", () => MarkAllReadRequested?.Invoke());
         _showDeletedButton = new ToggleButton
         {
@@ -165,13 +185,18 @@ internal sealed class MailbellView : UserControl, IMailboxView
         _errorText = new TextBlock { Classes = { "error" }, TextWrapping = TextWrapping.Wrap };
         _errorBanner = new Border
         {
-            Background = ThemeResources.ResolveBrush("SurfaceRaisedBrush"),
             Padding = new Thickness(16, 6),
             IsVisible = false,
             Child = _errorText,
         };
+        ThemeResources.Bind(_errorBanner, Border.BackgroundProperty, "SurfaceRaisedBrush");
 
-        _messageList = new ListBox { SelectionMode = SelectionMode.Multiple };
+        _messageList = new ListBox
+        {
+            SelectionMode = SelectionMode.Multiple,
+            ItemTemplate = new FuncDataTemplate<MailMessageItem>((item, _) => item is null ? new Panel() : new MessageRowView(item)),
+            ItemsPanel = new FuncTemplate<Panel?>(static () => new VirtualizingStackPanel()),
+        };
         AutomationProperties.SetName(_messageList, "Messages");
         _messageList.SelectionChanged += (_, args) =>
         {
@@ -180,24 +205,24 @@ internal sealed class MailbellView : UserControl, IMailboxView
                 return;
             }
 
-            if (args.AddedItems.OfType<MessageRowView>().LastOrDefault() is { } row &&
-                !string.Equals(row.MessageId, _appliedMessageId, StringComparison.Ordinal))
+            if (args.AddedItems.OfType<MailMessageItem>().LastOrDefault() is { } item &&
+                !string.Equals(item.Id, _appliedMessageId, StringComparison.Ordinal))
             {
-                MessageSelected?.Invoke(row.MessageId);
+                MessageSelected?.Invoke(item.Id);
             }
         };
 
         _messageEmpty = new EmptyState();
         _messageEmpty.Configure(
             "No local mail",
-            "Mail Bell found no readable mbox in the default sources.",
+            "Mail Bell found no readable mbox or Maildir in the default sources.",
             string.Empty);
 
         var messageRegion = new Grid();
         messageRegion.Children.Add(_messageList);
         messageRegion.Children.Add(_messageEmpty);
 
-        var messageColumn = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*") };
+        var messageColumn = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
         var selectRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -212,10 +237,12 @@ internal sealed class MailbellView : UserControl, IMailboxView
             Padding = new Thickness(8, 4, 8, 2),
             Child = _toolbar,
         };
-        Grid.SetRow(_search, 0);
-        Grid.SetRow(actionRow, 1);
-        Grid.SetRow(selectRow, 2);
-        Grid.SetRow(messageRegion, 3);
+        Grid.SetRow(_sourceSelector, 0);
+        Grid.SetRow(_search, 1);
+        Grid.SetRow(actionRow, 2);
+        Grid.SetRow(selectRow, 3);
+        Grid.SetRow(messageRegion, 4);
+        messageColumn.Children.Add(_sourceSelector);
         messageColumn.Children.Add(_search);
         messageColumn.Children.Add(actionRow);
         messageColumn.Children.Add(selectRow);
@@ -270,28 +297,19 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
     public event Action? RefreshRequested;
 
-    public event Action<string?>? SourceSelected
-    {
-        add
-        {
-        }
-
-        remove
-        {
-        }
-    }
+    public event Action<string?>? SourceSelected;
 
     public event Action<string?>? MessageSelected;
 
     public event Action<string>? SearchChanged;
 
-    public event Action<string>? MarkReadRequested;
+    public event Action<IReadOnlyList<string>>? MarkReadRequested;
 
-    public event Action<string>? MarkUnreadRequested;
+    public event Action<IReadOnlyList<string>>? MarkUnreadRequested;
 
-    public event Action<string>? DeleteRequested;
+    public event Action<IReadOnlyList<string>>? DeleteRequested;
 
-    public event Action<string>? RestoreRequested;
+    public event Action<IReadOnlyList<string>>? RestoreRequested;
 
     public event Action? MarkAllReadRequested;
 
@@ -299,10 +317,14 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
     public event Action? UndoRequested;
 
+    internal IReadOnlyList<MailMessageItem> MessageItems => _messages;
+
     internal IReadOnlyList<MessageRowView> MessageRows =>
-        [.. _messageList.Items.OfType<MessageRowView>()];
+        [.. _messages.Select(static item => new MessageRowView(item))];
 
     internal ReaderPane Reader => _reader;
+
+    internal ComboBox SourceSelector => _sourceSelector;
 
     internal TextBox SearchBox => _search;
 
@@ -313,6 +335,8 @@ internal sealed class MailbellView : UserControl, IMailboxView
     internal string ErrorText => _errorText.Text ?? string.Empty;
 
     internal bool IsErrorVisible => _errorBanner.IsVisible;
+
+    internal Border ErrorBanner => _errorBanner;
 
     internal Button MarkAllButton => _markAllButton;
 
@@ -357,16 +381,33 @@ internal sealed class MailbellView : UserControl, IMailboxView
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var messagesChanged = !_messages.SequenceEqual(snapshot.Messages);
+        var sourcesChanged = !_sourceItems.SequenceEqual(snapshot.Sources);
         _snapshot = snapshot;
         _messages = snapshot.Messages;
+        _sourceItems = snapshot.Sources;
         _appliedSourcePath = snapshot.SelectedSourcePath;
         _appliedMessageId = snapshot.SelectedMessageId;
         _suspend = true;
         try
         {
+            if (sourcesChanged)
+            {
+                _sourceSelector.ItemsSource = snapshot.Sources;
+            }
+
+            var selectedSource = snapshot.Sources.FirstOrDefault(source =>
+                snapshot.SelectedSourcePath is null
+                    ? source.IsAll
+                    : string.Equals(source.Path, snapshot.SelectedSourcePath, StringComparison.Ordinal));
+            if (!Equals(_sourceSelector.SelectedItem, selectedSource))
+            {
+                _sourceSelector.SelectedItem = selectedSource;
+            }
+
             if (messagesChanged)
             {
-                PopulateMessages(snapshot.SelectedMessageId);
+                _messageList.ItemsSource = snapshot.Messages;
+                _messageList.SelectedIndex = MessageIndex(snapshot.SelectedMessageId);
             }
             else
             {
@@ -398,7 +439,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
                 {
                     _messageEmpty.Configure(
                         "No local mail",
-                        "Mail Bell looked for /var/mail, ~/Mail, ~/mail, ~/mbox and ~/Mailbox.",
+                        "Mail Bell looked for /var/mail, ~/Mail, ~/mail, ~/mbox, ~/Mailbox and Maildir.",
                         string.Empty);
                 }
             }
@@ -497,18 +538,6 @@ internal sealed class MailbellView : UserControl, IMailboxView
         _reader.SetBackVisible(false);
     }
 
-    private void PopulateMessages(string? selectedMessageId)
-    {
-        _messageList.SelectedIndex = -1;
-        _messageList.Items.Clear();
-        foreach (var message in _messages)
-        {
-            _messageList.Items.Add(new MessageRowView(message));
-        }
-
-        _messageList.SelectedIndex = MessageIndex(selectedMessageId);
-    }
-
     private void SyncMessageSelection(string? selectedMessageId)
     {
         var selectedIndex = MessageIndex(selectedMessageId);
@@ -558,7 +587,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
     private IReadOnlyList<string> SelectedMessageIds() =>
         _messageList.SelectedItems is { } items
-            ? [.. items.OfType<MessageRowView>().Select(static row => row.MessageId)]
+            ? [.. items.OfType<MailMessageItem>().Select(static item => item.Id)]
             : [];
 
     private void SelectAllMessages()
@@ -688,11 +717,11 @@ internal sealed class MailbellView : UserControl, IMailboxView
             {
                 if (item.IsRead)
                 {
-                    RaiseForSelected(selectedId => MarkUnreadRequested?.Invoke(selectedId));
+                    RaiseForSelected(selectedIds => MarkUnreadRequested?.Invoke(selectedIds));
                 }
                 else
                 {
-                    RaiseForSelected(selectedId => MarkReadRequested?.Invoke(selectedId));
+                    RaiseForSelected(selectedIds => MarkReadRequested?.Invoke(selectedIds));
                 }
             }
 
@@ -702,7 +731,7 @@ internal sealed class MailbellView : UserControl, IMailboxView
 
         if (args.Key == Key.Delete && _appliedMessageId is { Length: > 0 } && _deleteButton.IsEnabled)
         {
-            RaiseForSelected(deleteId => DeleteRequested?.Invoke(deleteId));
+            RaiseForSelected(deleteIds => DeleteRequested?.Invoke(deleteIds));
             args.Handled = true;
         }
     }
@@ -719,25 +748,22 @@ internal sealed class MailbellView : UserControl, IMailboxView
         if (next != current)
         {
             _messageList.SelectedIndex = next;
+            _messageList.ScrollIntoView(_messages[next]);
         }
     }
 
-    private void RaiseForSelected(Action<string> raise)
+    private void RaiseForSelected(Action<IReadOnlyList<string>> raise)
     {
         var ids = SelectedMessageIds();
         if (ids.Count > 0)
         {
-            foreach (var id in ids)
-            {
-                raise(id);
-            }
-
+            raise(ids);
             return;
         }
 
         if (_appliedMessageId is { Length: > 0 } fallback)
         {
-            raise(fallback);
+            raise([fallback]);
         }
     }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.0] — 2026-12-19
+
+- Add read-only Maildir support: `~/Maildir` and `~/.maildir` roots plus
+  Maildir++ `.*` folders, `cur`/`new` only (`tmp` never read), stable message
+  ids across `new` to `cur` moves, and `S` flag seeding on first discovery.
+- Add the source selector/filter with source-scoped search, counts and
+  Mark all read, and per-source notification mute in Preferences.
+- Performance: single-pass indexed body search, per-source read index,
+  debounced and cancellable search, stat-based scan cache, dirty-only state
+  saves, 30 s polling fallback, one read/parse per source, and a bounded
+  low-allocation parser.
+- UI: virtualized message list with an `ItemsSource` template, fixed-height
+  rows, lightweight `SelectableTextBlock` reader, and batched multi-select
+  actions/undo with one state save and one publish.
+- Security and correctness: owner-only bounded preferences/state loaders,
+  notification source/title sanitizing, D-Bus timeouts and disposal, parser
+  header/attachment/multipart/message budgets, newest-first truncation tie-break,
+  and state retention for messages beyond the 5000-summary window.
+
 ## [0.1.0] — 2026-12-17
 
 - Initial release of Mail Bell, a lightweight desktop viewer for local system

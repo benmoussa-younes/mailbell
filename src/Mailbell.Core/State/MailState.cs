@@ -5,6 +5,10 @@ namespace Mailbell.Core.State;
 
 public sealed class MailState
 {
+    public const int MaxIdLength = 32;
+
+    public const int MaxTotalEntries = 26_000;
+
     public bool Initialized { get; set; }
 
     public List<string> KnownIds { get; set; } = [];
@@ -17,7 +21,8 @@ public sealed class MailState
         KnownIds is not null &&
         ReadIds is not null &&
         DeletedIds is not null &&
-        KnownIds.All(static id => !string.IsNullOrWhiteSpace(id)) &&
-        ReadIds.All(static id => !string.IsNullOrWhiteSpace(id)) &&
-        DeletedIds.All(static id => !string.IsNullOrWhiteSpace(id));
+        KnownIds.Count + ReadIds.Count + DeletedIds.Count <= MaxTotalEntries &&
+        KnownIds.All(static id => !string.IsNullOrWhiteSpace(id) && id.Length <= MaxIdLength) &&
+        ReadIds.All(static id => !string.IsNullOrWhiteSpace(id) && id.Length <= MaxIdLength) &&
+        DeletedIds.All(static id => !string.IsNullOrWhiteSpace(id) && id.Length <= MaxIdLength);
 }

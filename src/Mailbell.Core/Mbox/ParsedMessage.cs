@@ -5,7 +5,6 @@ namespace Mailbell.Core.Mbox;
 
 public sealed record ParsedMessage(
     string MessageId,
-    string CanonicalKey,
     string From,
     string To,
     string Subject,
@@ -13,4 +12,6 @@ public sealed record ParsedMessage(
     string Body,
     IReadOnlyList<string> Attachments,
     bool IsHtmlConverted,
-    int SizeBytes);
+    int SizeBytes,
+    string DateText = "",
+    string MessageIdHeader = "");

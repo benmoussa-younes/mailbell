@@ -53,13 +53,70 @@ internal sealed class FakeMailboxFileSystem : IMailboxFileSystem
         return Result<byte[]>.Success(data.ToArray());
     }
 
+    public Result<byte[]> ReadSlice(string path, long offset, long length, long maxBytes)
+    {
+        if (Unreadable.Contains(path) || !Files.TryGetValue(path, out var data))
+        {
+            return Result<byte[]>.Failure(new CoreError(
+                MailboxErrorCodes.SourceUnreadable,
+                "The source is not readable."));
+        }
+
+        if (data.Length > maxBytes || length > maxBytes || offset < 0 || offset > data.Length || length > data.Length - offset)
+        {
+            return Result<byte[]>.Failure(new CoreError(
+                MailboxErrorCodes.SourceUnreadable,
+                "The source changed while reading."));
+        }
+
+        return Result<byte[]>.Success(data.AsSpan((int)offset, (int)length).ToArray());
+    }
+
     public Result<bool> Exists(string path) => Result<bool>.Success(Files.ContainsKey(path));
+
+    public Result<MailboxFileStatus> GetStatus(string path)
+    {
+        if (Files.TryGetValue(path, out var data))
+        {
+            return Result<MailboxFileStatus>.Success(new MailboxFileStatus(
+                MailboxEntryKind.RegularFile,
+                data.Length,
+                Files.Count,
+                path.Length,
+                1));
+        }
+
+        return Directories.ContainsKey(path)
+            ? Result<MailboxFileStatus>.Success(new MailboxFileStatus(
+                MailboxEntryKind.Directory,
+                0,
+                Directories[path].Count,
+                path.Length,
+                1))
+            : Result<MailboxFileStatus>.Success(new MailboxFileStatus(MailboxEntryKind.Missing, 0, 0, 0, 0));
+    }
 
     public Result<IReadOnlyList<string>> ListFiles(string directory) =>
         Result<IReadOnlyList<string>>.Success(
             Directories.TryGetValue(directory, out var names)
                 ? [.. names.Select(name => Path.Combine(directory, name))]
                 : []);
+
+    public Result<IReadOnlyList<MailboxDirectoryEntry>> ListEntries(string directory)
+    {
+        if (!Directories.TryGetValue(directory, out var names))
+        {
+            return Result<IReadOnlyList<MailboxDirectoryEntry>>.Success([]);
+        }
+
+        return Result<IReadOnlyList<MailboxDirectoryEntry>>.Success(
+            [.. names.Select(name =>
+            {
+                var path = Path.Combine(directory, name);
+                var kind = Files.ContainsKey(path) ? MailboxEntryKind.RegularFile : MailboxEntryKind.Directory;
+                return new MailboxDirectoryEntry(name, kind);
+            })]);
+    }
 }
 
 internal sealed class MemoryStateStore : IMailboxStateStore
@@ -111,13 +168,13 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
 
     public event Action<string>? SearchChanged;
 
-    public event Action<string>? MarkReadRequested;
+    public event Action<IReadOnlyList<string>>? MarkReadRequested;
 
-    public event Action<string>? MarkUnreadRequested;
+    public event Action<IReadOnlyList<string>>? MarkUnreadRequested;
 
-    public event Action<string>? DeleteRequested;
+    public event Action<IReadOnlyList<string>>? DeleteRequested;
 
-    public event Action<string>? RestoreRequested;
+    public event Action<IReadOnlyList<string>>? RestoreRequested;
 
     public event Action? MarkAllReadRequested;
 
@@ -143,13 +200,13 @@ internal sealed class FakeMailboxView : Mailbell.Core.Presentation.IMailboxView
 
     internal void RaiseSearchChanged(string text) => SearchChanged?.Invoke(text);
 
-    internal void RaiseMarkRead(string id) => MarkReadRequested?.Invoke(id);
+    internal void RaiseMarkRead(string id) => MarkReadRequested?.Invoke([id]);
 
-    internal void RaiseMarkUnread(string id) => MarkUnreadRequested?.Invoke(id);
+    internal void RaiseMarkUnread(string id) => MarkUnreadRequested?.Invoke([id]);
 
-    internal void RaiseDelete(string id) => DeleteRequested?.Invoke(id);
+    internal void RaiseDelete(string id) => DeleteRequested?.Invoke([id]);
 
-    internal void RaiseRestore(string id) => RestoreRequested?.Invoke(id);
+    internal void RaiseRestore(string id) => RestoreRequested?.Invoke([id]);
 
     internal void RaiseMarkAllRead() => MarkAllReadRequested?.Invoke();
 

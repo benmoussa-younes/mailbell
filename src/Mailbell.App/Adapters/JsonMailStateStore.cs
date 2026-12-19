@@ -13,7 +13,9 @@ namespace Mailbell.App.Adapters;
 [SupportedOSPlatform("linux")]
 internal sealed class JsonMailStateStore : IMailboxStateStore
 {
-    private const long MaxStateBytes = 1_048_576;
+    internal const long MaxStateBytes = 1_048_576;
+
+    private const uint OwnerOnlyMode = 0x180;
 
     private readonly string _path;
     private readonly IAtomicFileWriterFactory _writer;
@@ -51,6 +53,14 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
                 "The state file is above the size limit."));
         }
 
+        if (status.OwnerUserId != StateDirectoryGuard.CurrentUserId ||
+            (status.Mode & 0x1FF) != OwnerOnlyMode)
+        {
+            return Result<MailState>.Failure(new CoreError(
+                MailboxErrorCodes.StateUnreadable,
+                "The state file is not owner-only."));
+        }
+
         if (!_files.TryOpenRead(_path, noFollow: true, out var handle) || handle is null)
         {
             return Result<MailState>.Failure(new CoreError(
@@ -58,10 +68,29 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
                 "The state file could not be opened."));
         }
 
+        if (!_files.TryStatDescriptor(handle, out var opened))
+        {
+            handle.Dispose();
+            return Result<MailState>.Failure(new CoreError(
+                MailboxErrorCodes.StateUnreadable,
+                "The state file status could not be read."));
+        }
+
+        if (opened.Type != FileType.RegularFile ||
+            opened.Size > MaxStateBytes ||
+            opened.OwnerUserId != StateDirectoryGuard.CurrentUserId ||
+            (opened.Mode & 0x1FF) != OwnerOnlyMode)
+        {
+            handle.Dispose();
+            return Result<MailState>.Failure(new CoreError(
+                MailboxErrorCodes.StateUnreadable,
+                "The state file changed while opening and was refused."));
+        }
+
         try
         {
             using var stream = new FileStream(handle, FileAccess.Read, 4_096, isAsync: false);
-            var buffer = new byte[(int)status.Size];
+            var buffer = new byte[(int)opened.Size];
             var total = 0;
             while (total < buffer.Length)
             {
@@ -105,6 +134,15 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
 
         try
         {
+            using var buffer = new MemoryStream();
+            JsonSerializer.Serialize(buffer, state, MailStateJsonContext.Default.MailState);
+            if (buffer.Length > MaxStateBytes)
+            {
+                return Result<bool>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnwritable,
+                    "The state file is above the size limit."));
+            }
+
             var directory = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(directory))
             {
@@ -119,7 +157,8 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
 
             using (writer)
             {
-                JsonSerializer.Serialize(writer.Stream, state, MailStateJsonContext.Default.MailState);
+                buffer.Position = 0;
+                buffer.CopyTo(writer.Stream);
                 return writer.Commit();
             }
         }

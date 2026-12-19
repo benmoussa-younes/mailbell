@@ -9,4 +9,5 @@ public sealed record MailboxSourceInfo(
     bool IsReadable,
     int MessageCount,
     int UnreadCount,
-    string? Error);
+    string? Error,
+    MailboxSourceKind Kind = MailboxSourceKind.Mbox);
