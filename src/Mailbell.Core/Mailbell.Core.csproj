@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Headless domain, mbox parser, state and presentation logic for Mail Bell. Linux, NativeAOT and trim-safe.</Description>
+    <Description>Headless domain, mbox and Maildir parser, state and presentation logic for Mail Bell. Linux, NativeAOT and trim-safe.</Description>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <IsAotCompatible>true</IsAotCompatible>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
