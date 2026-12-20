@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>mailbell</AssemblyName>
-    <Description>Lightweight desktop viewer for local system and home mbox mail on Debian.</Description>
+    <Description>Lightweight local mbox and Maildir mail reader with desktop viewer and headless CLI for Debian.</Description>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <PublishAot>true</PublishAot>
     <StripSymbols>true</StripSymbols>
