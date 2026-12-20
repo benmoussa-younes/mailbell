@@ -283,6 +283,19 @@ public sealed class CliTests : IDisposable
         var directoryRun = Run("list", "--source", directory);
         Assert.Equal(1, directoryRun.Code);
         Assert.NotEqual(string.Empty, directoryRun.Err);
+
+        var maildir = Path.Combine(_root, "Maildir");
+        Directory.CreateDirectory(Path.Combine(maildir, "cur"));
+        Directory.CreateDirectory(Path.Combine(maildir, "new"));
+        File.WriteAllText(
+            Path.Combine(maildir, "cur", "one:2,"),
+            string.Join("\n", "From a@example.test Mon Jan  1 10:00:00 2026", "Subject: Symlink maildir", "", "body", ""));
+        var maildirLink = Path.Combine(_root, "link-maildir");
+        Directory.CreateSymbolicLink(maildirLink, maildir);
+        var maildirLinkRun = Run("list", "--source", maildirLink);
+        Assert.Equal(1, maildirLinkRun.Code);
+        Assert.NotEqual(string.Empty, maildirLinkRun.Err);
+        Assert.DoesNotContain("Symlink maildir", maildirLinkRun.Out, StringComparison.Ordinal);
     }
 
     private (int Code, string Out, string Err) Run(params string[] args)

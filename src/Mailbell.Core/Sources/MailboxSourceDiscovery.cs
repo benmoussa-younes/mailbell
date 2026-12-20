@@ -106,7 +106,7 @@ public static class MailboxSourceDiscovery
         HashSet<string> seen,
         string path)
     {
-        if (IsMaildir(fileSystem, path))
+        if (IsMaildir(fileSystem, path, requireDirectoryRoot: true))
         {
             if (seen.Add(path))
             {
