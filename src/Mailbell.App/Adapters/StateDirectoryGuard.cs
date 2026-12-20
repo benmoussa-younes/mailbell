@@ -10,21 +10,77 @@ namespace Mailbell.App.Adapters;
 
 internal static class StateDirectoryGuard
 {
+    private const int PasswdHomeOffset = 32;
+
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEuid();
 
+    [DllImport("libc", EntryPoint = "getpwuid")]
+    private static extern IntPtr GetPwUid(uint uid);
+
     internal static uint CurrentUserId => GetEuid();
 
-    internal static string StateDirectory()
+    internal static string StateDirectory() =>
+        ResolveStateDirectory(
+            CurrentUserId,
+            EffectiveHome(CurrentUserId),
+            Environment.GetEnvironmentVariable("XDG_STATE_HOME"));
+
+    internal static string ResolveStateDirectory(uint euid, string euidHome, string? xdgStateHome)
     {
-        var stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
-        if (string.IsNullOrWhiteSpace(stateHome))
+        var stateHome = IsUsableStateHome(xdgStateHome, euid)
+            ? Path.GetFullPath(xdgStateHome!)
+            : Path.Combine(string.IsNullOrWhiteSpace(euidHome) ? "/" : euidHome, ".local", "state");
+        return Path.Combine(stateHome, "benmoussa", "mailbell");
+    }
+
+    internal static string EffectiveHome(uint uid)
+    {
+        var entry = GetPwUid(uid);
+        if (entry != IntPtr.Zero)
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            stateHome = Path.Combine(string.IsNullOrWhiteSpace(home) ? "/" : home, ".local", "state");
+            var directory = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(entry, PasswdHomeOffset));
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                return directory;
+            }
         }
 
-        return Path.Combine(stateHome, "benmoussa", "mailbell");
+        return uid == 0 ? "/root" : "/";
+    }
+
+    private static bool IsUsableStateHome(string? value, uint euid)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathRooted(value))
+        {
+            return false;
+        }
+
+        var probe = Path.GetFullPath(value);
+        while (!Directory.Exists(probe))
+        {
+            if (File.Exists(probe) || new DirectoryInfo(probe).LinkTarget is not null)
+            {
+                return false;
+            }
+
+            var parent = Path.GetDirectoryName(probe);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            probe = parent;
+        }
+
+        if (new DirectoryInfo(probe).LinkTarget is not null)
+        {
+            return false;
+        }
+
+        return LinuxFileSystem.TryStat(probe, out var status) &&
+            status.Type == LinuxFileType.Directory &&
+            status.OwnerUserId == euid;
     }
 
     internal static bool Ensure(string path, out CoreError? error)

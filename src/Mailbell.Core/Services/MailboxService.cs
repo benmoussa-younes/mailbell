@@ -12,7 +12,11 @@ namespace Mailbell.Core.Services;
 
 public sealed class MailboxService
 {
-    public const long MaxSourceBytes = 32L * 1024 * 1024;
+    public const long MaxSourceBytes = 64L * 1024 * 1024;
+
+    private const long StreamingScanThreshold = 4L * 1024 * 1024;
+
+    private const int StreamingChunkBytes = 256 * 1024;
 
     public const int MaxMessageBytes = 2 * 1024 * 1024;
 
@@ -410,71 +414,73 @@ public sealed class MailboxService
             return cached;
         }
 
-        var read = _fileSystem.ReadAllBytes(source.Path, MaxSourceBytes);
-        if (!read.TryGetValue(out var data))
-        {
-            error = new MailboxSourceError(source.Path, read.Error.Message);
-            _caches.Remove(key);
-            return null;
-        }
-
         var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
         var list = new List<CachedMessage>();
         string? firstError = null;
-        var rawMessages = MboxReader.Tail(data, MaxMessagesPerSource, out var totalRawMessages);
-        if (totalRawMessages > MaxMessagesPerSource)
+        if (status.Kind != MailboxEntryKind.RegularFile ||
+            status.Size > MaxSourceBytes ||
+            status.Size <= StreamingScanThreshold)
         {
-            firstError ??= "The source has too many messages and was truncated.";
+            var read = _fileSystem.ReadAllBytes(source.Path, MaxSourceBytes);
+            if (!read.TryGetValue(out var data))
+            {
+                error = new MailboxSourceError(source.Path, read.Error.Message);
+                _caches.Remove(key);
+                return null;
+            }
+
+            var rawMessages = MboxReader.Tail(data, MaxMessagesPerSource, out var totalRawMessages);
+            if (totalRawMessages > MaxMessagesPerSource)
+            {
+                firstError ??= "The source has too many messages and was truncated.";
+            }
+
+            foreach (var raw in rawMessages)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                AddParsedMboxMessage(source, raw, data.AsSpan(raw.Offset, raw.Length), occurrences, list, ref firstError);
+            }
         }
-
-        foreach (var raw in rawMessages)
+        else
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (raw.Length > MaxMessageBytes)
+            var streamed = MboxReader.TailStream(
+                status.Size,
+                MaxSourceBytes,
+                MaxMessagesPerSource,
+                StreamingChunkBytes,
+                (offset, length) => _fileSystem.ReadSlice(source.Path, offset, length, MaxSourceBytes),
+                out var totalRawMessages);
+            if (streamed.IsFailure)
             {
-                firstError ??= "A message is above the size limit and was skipped.";
-                continue;
+                error = new MailboxSourceError(source.Path, streamed.Error.Message);
+                _caches.Remove(key);
+                return null;
             }
 
-            var parsed = MboxMessageParser.TryParse(source.Path, raw, data.AsSpan(raw.Offset, raw.Length));
-            if (!parsed.TryGetValue(out var message))
+            if (totalRawMessages > MaxMessagesPerSource)
             {
-                firstError ??= parsed.Error.Message;
-                continue;
+                firstError ??= "The source has too many messages and was truncated.";
             }
 
-            var occurrence = occurrences.GetValueOrDefault(message.MessageId);
-            occurrences[message.MessageId] = occurrence + 1;
-            var id = occurrence == 0
-                ? message.MessageId
-                : MessageIdentity.ComputeParsed(
-                    source.Path,
-                    message.MessageIdHeader,
-                    message.From,
-                    message.To,
-                    message.Subject,
-                    message.DateText,
-                    message.Body,
-                    occurrence);
-            list.Add(new CachedMessage(
-                id,
-                message.MessageId,
-                occurrence,
-                source.Path,
-                source.Name,
-                raw.Index,
-                message.From,
-                message.To,
-                message.Subject,
-                message.Date,
-                MailPreview.Summarize(message.Body),
-                message.SizeBytes,
-                raw.Offset,
-                raw.Length,
-                raw.EnvelopeLine,
-                null,
-                null,
-                false));
+            foreach (var raw in streamed.Value)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (raw.Length > MaxMessageBytes)
+                {
+                    firstError ??= "A message is above the size limit and was skipped.";
+                    continue;
+                }
+
+                var slice = _fileSystem.ReadSlice(source.Path, raw.Offset, raw.Length, MaxSourceBytes);
+                if (!slice.TryGetValue(out var content))
+                {
+                    error = new MailboxSourceError(source.Path, slice.Error.Message);
+                    _caches.Remove(key);
+                    return null;
+                }
+
+                AddParsedMboxMessage(source, raw, content, occurrences, list, ref firstError);
+            }
         }
 
         var cache = new SourceCache
@@ -487,6 +493,61 @@ public sealed class MailboxService
         };
         _caches[key] = cache;
         return cache;
+    }
+
+    private static void AddParsedMboxMessage(
+        MailboxSource source,
+        RawMessage raw,
+        ReadOnlySpan<byte> content,
+        Dictionary<string, int> occurrences,
+        List<CachedMessage> list,
+        ref string? firstError)
+    {
+        if (raw.Length > MaxMessageBytes)
+        {
+            firstError ??= "A message is above the size limit and was skipped.";
+            return;
+        }
+
+        var parsed = MboxMessageParser.TryParse(source.Path, raw, content);
+        if (!parsed.TryGetValue(out var message))
+        {
+            firstError ??= parsed.Error.Message;
+            return;
+        }
+
+        var occurrence = occurrences.GetValueOrDefault(message.MessageId);
+        occurrences[message.MessageId] = occurrence + 1;
+        var id = occurrence == 0
+            ? message.MessageId
+            : MessageIdentity.ComputeParsed(
+                source.Path,
+                message.MessageIdHeader,
+                message.From,
+                message.To,
+                message.Subject,
+                message.DateText,
+                message.Body,
+                occurrence);
+        list.Add(new CachedMessage(
+            id,
+            message.MessageId,
+            occurrence,
+            source.Path,
+            source.Name,
+            raw.Index,
+            message.From,
+            message.To,
+            message.Subject,
+            message.Date,
+            MailPreview.Summarize(message.Body),
+            message.SizeBytes,
+            raw.Offset,
+            raw.Length,
+            raw.EnvelopeLine,
+            null,
+            null,
+            false));
     }
 
     private SourceCache? TryScanMaildir(
