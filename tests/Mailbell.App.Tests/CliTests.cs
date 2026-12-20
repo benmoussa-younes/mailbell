@@ -311,6 +311,26 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Full_id_mutations_validate_an_explicit_source_without_writing_state()
+    {
+        var fullId = new string('a', 32);
+        var missing = Path.Combine(_root, "missing-source.mbox");
+        Assert.Equal(1, Run("hide", fullId, "--source", missing).Code);
+        Assert.False(Directory.Exists(_state));
+
+        var target = WriteMbox("valid-source.mbox", Message("Target", "body"));
+        var link = Path.Combine(_root, "link-source.mbox");
+        File.CreateSymbolicLink(link, target);
+        Assert.Equal(1, Run("mark-unread", fullId, "--source", link).Code);
+        Assert.False(Directory.Exists(_state));
+
+        var directory = Path.Combine(_root, "directory-source.mbox");
+        Directory.CreateDirectory(directory);
+        Assert.Equal(1, Run("restore", fullId, "--source", directory).Code);
+        Assert.False(Directory.Exists(_state));
+    }
+
+    [Fact]
     public void A_corrupt_or_foreign_owned_state_blocks_reads_and_mutations_without_overwriting()
     {
         var file = WriteMbox("badstate.mbox", Message("State error", "body"));

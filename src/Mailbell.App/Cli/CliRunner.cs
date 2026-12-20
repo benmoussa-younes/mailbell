@@ -493,8 +493,9 @@ internal static class CliRunner
             }
         }
 
-        var needsScan = selectors.Any(static selector =>
-            selector.IsNumber || selector.Text.Length < MailState.MaxIdLength);
+        var needsScan = command.SourcePath is not null ||
+            selectors.Any(static selector =>
+                selector.IsNumber || selector.Text.Length < MailState.MaxIdLength);
         List<string> ids;
         if (needsScan)
         {
