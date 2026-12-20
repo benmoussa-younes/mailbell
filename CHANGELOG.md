@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0] — 2026-12-20
+
+- Add headless CLI subcommands on the same `mailbell` binary: `sources`,
+  `list`, `read`, `search`, `mark-read`, `mark-unread`, `hide`, `restore`,
+  `--json`, `--no-state`, `--source PATH`, `--version` and `--help`; no
+  arguments still launches the desktop viewer.
+- Read commands never write state; mutating commands lock and merge the
+  owner-only state file with concurrent desktop and CLI writers.
+- Resolve the state directory from the effective uid (root uses `/root`),
+  ignore `SUDO_USER`, and honor `XDG_STATE_HOME` only when owned by the
+  effective uid.
+- Raise the mbox source bound to 64 MiB with a bounded streaming scan and
+  indexed message reads; update `SECURITY.md` bounds.
+
 ## [0.2.0] — 2026-12-19
 
 - Add read-only Maildir support: `~/Maildir` and `~/.maildir` roots plus

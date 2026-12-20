@@ -1,21 +1,76 @@
-.TH MAILBELL 1 "2026-12-19" "Mail Bell 0.2.0" "User Commands"
+.TH MAILBELL 1 "2026-12-20" "Mail Bell 0.3.0" "User Commands"
 .SH NAME
 mailbell \- read local system and home mbox and Maildir mail on Debian
 .SH SYNOPSIS
 .B mailbell
+.br
+.B mailbell
+.I command
+[\fIoptions\fR]
 .SH DESCRIPTION
-Mail Bell is a lightweight desktop application that lists and reads local
-mail. It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox
-and ~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including
-Maildir++ dot folders), lists and searches messages, renders their text and
-remembers read state and hidden message ids in
-$XDG_STATE_HOME/benmoussa/mailbell/state.json.
+Mail Bell is a lightweight desktop application and command-line reader for
+local mail. With no arguments it opens the desktop viewer. With a command it
+runs headless without a display and reads local mbox and Maildir mail.
+.PP
+It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox and
+~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including Maildir++
+dot folders), lists and searches messages, renders their text and remembers
+read state and hidden message ids in
+$XDG_STATE_HOME/benmoussa/mailbell/state.json. Without an owned
+XDG_STATE_HOME the state resolves from the effective user's home, with root
+using /root.
 .PP
 mbox and Maildir files are opened read-only and no-follow. Mail Bell never
 sends mail, never uses the network and never modifies mail files; hiding a
-message is logical and reversible. New unread mail raises one session-bus
+message is logical and reversible. The desktop viewer raises one session-bus
 notification per source after the first baseline scan; notifications can be
 muted per source in Preferences.
+.SH COMMANDS
+.TP
+.B sources
+List discovered sources and their counts.
+.TP
+.B list
+List messages; reads state but never writes it.
+.TP
+.B read \fIid\fR
+Print one message as plain text.
+.TP
+.B search \fIterm\fR
+Search message metadata and bodies.
+.TP
+.B mark-read \fIid\fR...
+.TP
+.B mark-unread \fIid\fR...
+.TP
+.B hide \fIid\fR...
+.TP
+.B restore \fIid\fR...
+Update owner-only read or hidden state; concurrent writers lock and merge the
+state file.
+.SH OPTIONS
+.TP
+.B --source \fIPATH\fR
+Include another mbox file or Maildir directory; a missing, symbolic-link or
+non-regular source is refused.
+.TP
+.B --unread
+Limit list or search to unread messages.
+.TP
+.B --hidden, --all
+Include hidden messages in list or search.
+.TP
+.B --json
+Emit source-generated camelCase JSON.
+.TP
+.B --no-state
+Disable state loading and saving for read commands.
+.TP
+.B --version, -V
+Print the version and exit.
+.TP
+.B --help, -h
+Print usage and exit.
 .SH FILES
 .TP
 .I $XDG_STATE_HOME/benmoussa/mailbell/state.json
@@ -24,6 +79,9 @@ Owner-only read, known and hidden message identifiers.
 .I $XDG_CONFIG_HOME/benmoussa/mailbell/preferences.json
 Owner-only notification preferences and muted source paths.
 .SH EXIT STATUS
-0 on success, 1 on a startup failure, 2 on an unexpected argument.
+0 on success, 1 on an operational error such as an unreadable or refused
+source or a state or message error, 2 on an unexpected command or argument.
+Warnings for skipped or truncated messages are written to standard error
+without failing the command.
 .SH AUTHOR
 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>

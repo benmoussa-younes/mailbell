@@ -29,7 +29,7 @@ tools/scripts/binaries/core-dependency.scs
 dotnet build Mailbell.slnx -c Release
 dotnet test  Mailbell.slnx -c Release --no-build
 packaging/build-deb.sh
-sudo apt-get install ./artifacts/mailbell_0.2.0-1_amd64.deb
+sudo apt-get install ./artifacts/mailbell_0.3.0-1_amd64.deb
 mailbell
 ```
 
@@ -37,7 +37,25 @@ By default Mail Bell reads:
 
 - mbox: `/var/mail/<user>`, `~/Mail/*`, `~/mail/*`, `~/mbox`, `~/Mailbox`.
 - Maildir: `~/Maildir` and `~/.maildir` (root and `.*` Maildir++ folders; `cur` and `new` only).
-- State: `$XDG_STATE_HOME/benmoussa/mailbell/state.json`.
+- State: `$XDG_STATE_HOME/benmoussa/mailbell/state.json`; without an owned XDG state home it resolves from the effective user, root using `/root`.
+
+## Command line
+
+`mailbell` with no arguments starts the desktop viewer. With a command it runs
+headless without a display:
+
+- `mailbell sources [--source PATH] [--json] [--no-state]`
+- `mailbell list [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
+- `mailbell read <id> [--source PATH] [--json] [--no-state]`
+- `mailbell search <term> [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
+- `mailbell mark-read <id>...`, `mark-unread`, `hide`, `restore` (`--json`)
+- `mailbell --version`, `mailbell --help`
+
+Exit status is 0 on success, 1 on an operational error such as an unreadable
+or refused source, a state error or an unknown message, and 2 on a usage
+error. Read commands never write state; mutating commands lock and merge the
+owner-only state file. Mail Bell never sends mail, never uses the network and
+never modifies mail files.
 
 ## Help
 
@@ -52,4 +70,4 @@ By default Mail Bell reads:
 
 Maintained by Younes BENMOUSSA. Maintained as is by one author: no support
 contract, service level or warranty beyond the licence. External contributions
-are not accepted; forks are welcome. Status: version 0.2.0 on Core v0.5.0.
+are not accepted; forks are welcome. Status: version 0.3.0 on Core v0.5.0.

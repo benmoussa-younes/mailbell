@@ -1,3 +1,14 @@
+mailbell (0.3.0-1) unstable; urgency=medium
+
+  * Add headless CLI subcommands on the same mailbell binary: sources, list,
+    read, search, mark-read, mark-unread, hide and restore, with --json,
+    --no-state and --source; no arguments launches the desktop viewer.
+  * Read commands leave state untouched; mutating commands lock and merge
+    owner-only state with the GUI; state resolves per effective uid.
+  * Raise the mbox bound to 64 MiB with bounded streaming scans.
+
+ -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Sun, 20 Dec 2026 12:00:00 +0000
+
 mailbell (0.2.0-1) unstable; urgency=medium
 
   * Add read-only Maildir support (~/Maildir and ~/.maildir with Maildir++
