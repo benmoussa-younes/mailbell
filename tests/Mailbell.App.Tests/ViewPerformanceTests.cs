@@ -118,6 +118,53 @@ public sealed class ViewPerformanceTests
     }
 
     [Fact]
+    public async Task A_long_single_line_body_keeps_every_chunk_bounded_and_virtualized()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_200, Height = 760 };
+            try
+            {
+                window.Show();
+                var body = new string('x', 400_000);
+                view.ShowSnapshot(Snapshot(
+                    [
+                        new MailMessageItem(
+                            "long-line",
+                            "System mail",
+                            "root@example.test",
+                            "Long line",
+                            "preview",
+                            "2026-01-01 10:00",
+                            false),
+                    ],
+                    reader: new MailReaderModel(
+                        "long-line",
+                        "Long line",
+                        "root@example.test",
+                        "younes@example.test",
+                        "2026-01-01 10:00",
+                        body,
+                        [],
+                        false)));
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(body, view.Reader.BodyText);
+                Assert.True(view.Reader.BodyChunkCount >= 25);
+                Assert.InRange(view.Reader.MaxBodyChunkLength, 1, 16 * 1024);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+                var scroll = view.Reader.BodyScrollViewer;
+                Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
     public async Task The_source_selector_lists_sources_and_raises_the_selection()
     {
         await HeadlessTestSession.RunAsync(() =>

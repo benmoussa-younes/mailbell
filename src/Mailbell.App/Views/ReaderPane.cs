@@ -29,6 +29,7 @@ internal sealed class ReaderPane : UserControl
     private readonly ItemsControl _bodyItems;
     private readonly ScrollViewer _bodyScroll;
     private readonly Button _back;
+    private List<string> _bodyChunks = [];
     private string _bodyText = string.Empty;
 
     internal ReaderPane()
@@ -123,6 +124,10 @@ internal sealed class ReaderPane : UserControl
 
     internal int RealizedBodyChunkCount => _bodyItems.GetVisualDescendants().OfType<SelectableTextBlock>().Count();
 
+    internal int BodyChunkCount => _bodyChunks.Count;
+
+    internal int MaxBodyChunkLength => _bodyChunks.Count == 0 ? 0 : _bodyChunks.Max(static chunk => chunk.Length);
+
     internal string AttachmentsText => _attachments.Text ?? string.Empty;
 
     internal bool AttachmentsVisible => _attachments.IsVisible;
@@ -137,6 +142,7 @@ internal sealed class ReaderPane : UserControl
             _to.Text = string.Empty;
             _date.Text = string.Empty;
             _bodyText = string.Empty;
+            _bodyChunks = [];
             _bodyItems.ItemsSource = null;
             _attachments.Text = string.Empty;
             _attachments.IsVisible = false;
@@ -150,7 +156,8 @@ internal sealed class ReaderPane : UserControl
         _to.Text = string.Concat("To: ", model.To);
         _date.Text = model.DateText;
         _bodyText = model.Body;
-        _bodyItems.ItemsSource = SplitBody(model.Body);
+        _bodyChunks = SplitBody(model.Body);
+        _bodyItems.ItemsSource = _bodyChunks;
         _bodyScroll.Offset = default;
         var hasAttachments = model.Attachments.Count > 0;
         _attachments.IsVisible = hasAttachments;
@@ -183,28 +190,68 @@ internal sealed class ReaderPane : UserControl
         }
 
         var chunks = new List<string>();
-        var start = 0;
-        var lines = 0;
-        for (var index = 0; index < body.Length; index++)
+        var lines = new List<string>();
+        var chunkChars = 0;
+
+        void Flush()
         {
-            if (body[index] != '\n')
+            if (lines.Count == 0)
             {
-                continue;
+                return;
             }
 
-            lines++;
-            var length = index - start;
-            if (lines >= ChunkLineCount || length >= ChunkMaxChars)
-            {
-                chunks.Add(body[start..index]);
-                start = index + 1;
-                lines = 0;
-            }
+            chunks.Add(string.Join('\n', lines));
+            lines.Clear();
+            chunkChars = 0;
         }
 
-        if (start < body.Length || chunks.Count == 0)
+        var position = 0;
+        while (position < body.Length)
         {
-            chunks.Add(body[start..]);
+            var newline = body.IndexOf('\n', position);
+            var lineEnd = newline < 0 ? body.Length : newline;
+            var lineLength = lineEnd - position;
+            if (lineLength > ChunkMaxChars)
+            {
+                Flush();
+                var linePosition = position;
+                while (lineEnd - linePosition > ChunkMaxChars)
+                {
+                    chunks.Add(body.Substring(linePosition, ChunkMaxChars));
+                    linePosition += ChunkMaxChars;
+                }
+
+                if (linePosition < lineEnd)
+                {
+                    lines.Add(body[linePosition..lineEnd]);
+                    chunkChars = lineEnd - linePosition;
+                }
+            }
+            else
+            {
+                var separator = lines.Count == 0 ? 0 : 1;
+                if (lines.Count >= ChunkLineCount || chunkChars + separator + lineLength > ChunkMaxChars)
+                {
+                    Flush();
+                    separator = 0;
+                }
+
+                lines.Add(body[position..lineEnd]);
+                chunkChars += separator + lineLength;
+            }
+
+            if (newline < 0)
+            {
+                break;
+            }
+
+            position = newline + 1;
+        }
+
+        Flush();
+        if (chunks.Count == 0)
+        {
+            chunks.Add(string.Empty);
         }
 
         return chunks;

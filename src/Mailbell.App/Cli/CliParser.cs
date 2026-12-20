@@ -8,7 +8,7 @@ namespace Mailbell.App.Cli;
 internal static class CliParser
 {
     internal const string Usage = """
-        usage: mailbell [--version | --help]
+        usage: mailbell [--version | --help | --graphics]
                mailbell sources [--source PATH] [--json] [--no-state]
                mailbell list [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
                mailbell read <number | id> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]

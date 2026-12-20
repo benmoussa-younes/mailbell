@@ -69,6 +69,7 @@ public sealed class CliTests : IDisposable
         var help = Run("--help");
         Assert.Equal(0, help.Code);
         Assert.Contains("usage: mailbell", help.Out, StringComparison.Ordinal);
+        Assert.Contains("--graphics", help.Out, StringComparison.Ordinal);
 
         Assert.Equal(2, Run("bogus").Code);
         Assert.Equal(2, Run("list", "--bogus").Code);
