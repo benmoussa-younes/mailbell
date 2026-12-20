@@ -64,16 +64,15 @@ internal static class CliRunner
         var fileSystem = new LinuxMailboxFileSystem(platformFiles);
         var stateStore = CreateReadStateStore(command, environment, platformFiles);
         var service = new MailboxService(fileSystem, stateStore);
-        var explicitPath = command.SourcePath is null ? null : Path.GetFullPath(command.SourcePath);
-        var extraSources = command.SourcePath is null ? null : new[] { command.SourcePath };
-        var sources = service.DiscoverSources(environment.HomeDirectory, environment.UserName, extraSources);
-        if (explicitPath is not null &&
-            !sources.Any(source => string.Equals(source.Path, explicitPath, StringComparison.Ordinal)))
+        if (!TryResolveExplicitSource(command, environment, service, error, out var explicitPath))
         {
-            error.WriteLine(string.Concat("mailbell: source '", command.SourcePath, "' does not exist or cannot be read."));
             return 1;
         }
 
+        var sources = service.DiscoverSources(
+            environment.HomeDirectory,
+            environment.UserName,
+            command.SourcePath is null ? null : new[] { command.SourcePath });
         var scanned = service.Scan(sources);
         if (scanned.IsFailure)
         {
@@ -88,9 +87,34 @@ internal static class CliRunner
             CliVerb.Sources => WriteSources(command, scan, output, explicitPath),
             CliVerb.List => WriteList(command, scan, output, explicitPath),
             CliVerb.Search => WriteSearch(command, scan, service, output, error, explicitPath),
-            _ => WriteRead(command, scan, service, output, error, explicitPath),
+            _ => WriteRead(command, scan, service, output, error, explicitPath, environment, platformFiles),
         };
         return diagnostics || result != 0 ? 1 : 0;
+    }
+
+    private static bool TryResolveExplicitSource(
+        CliCommand command,
+        CliEnvironment environment,
+        MailboxService service,
+        TextWriter error,
+        out string? explicitPath)
+    {
+        explicitPath = null;
+        if (command.SourcePath is null)
+        {
+            return true;
+        }
+
+        var fullPath = Path.GetFullPath(command.SourcePath);
+        var sources = service.DiscoverSources(environment.HomeDirectory, environment.UserName, [command.SourcePath]);
+        if (sources.Any(source => string.Equals(source.Path, fullPath, StringComparison.Ordinal)))
+        {
+            explicitPath = fullPath;
+            return true;
+        }
+
+        error.WriteLine(string.Concat("mailbell: source '", command.SourcePath, "' does not exist or cannot be read."));
+        return false;
     }
 
     private static IMailboxStateStore CreateReadStateStore(
@@ -103,12 +127,16 @@ internal static class CliRunner
             return new NoStateStore();
         }
 
-        var store = new JsonMailStateStore(
+        return new ReadOnlyMailStateStore(CreateStateStore(environment, platformFiles));
+    }
+
+    private static JsonMailStateStore CreateStateStore(
+        CliEnvironment environment,
+        LinuxFileSystemAdapter platformFiles) =>
+        new(
             Path.Combine(environment.StateDirectory, "state.json"),
             new HardenedAtomicFileWriterFactory(),
             platformFiles);
-        return new ReadOnlyMailStateStore(store);
-    }
 
     private static bool WriteDiagnostics(MailboxScan scan, TextWriter error)
     {
@@ -173,8 +201,8 @@ internal static class CliRunner
 
     private static int WriteList(CliCommand command, MailboxScan scan, TextWriter output, string? explicitPath)
     {
-        var messages = FilterMessages(command, scan, explicitPath).ToArray();
-        WriteMessages(command.Json, messages, output);
+        var rows = BuildScope(command, scan, explicitPath);
+        WriteMessages(command.Json, rows, output);
         return 0;
     }
 
@@ -187,18 +215,18 @@ internal static class CliRunner
         string? explicitPath)
     {
         var term = command.Arguments[0];
-        var candidates = FilterMessages(command, scan, explicitPath).ToArray();
+        var rows = BuildScope(command, scan, explicitPath);
         var metadata = new HashSet<string>(StringComparer.Ordinal);
         var pending = new List<MailboxMessageCandidate>();
-        foreach (var message in candidates)
+        foreach (var row in rows)
         {
-            if (MatchesMetadata(message, term))
+            if (MatchesMetadata(row.Message, term))
             {
-                metadata.Add(message.Id);
+                metadata.Add(row.Message.Id);
             }
             else
             {
-                pending.Add(new MailboxMessageCandidate(message.SourcePath, message.Id));
+                pending.Add(new MailboxMessageCandidate(row.Message.SourcePath, row.Message.Id));
             }
         }
 
@@ -218,8 +246,8 @@ internal static class CliRunner
             }
         }
 
-        var matches = candidates
-            .Where(message => metadata.Contains(message.Id) || bodyMatches.Contains(message.Id))
+        var matches = rows
+            .Where(row => metadata.Contains(row.Message.Id) || bodyMatches.Contains(row.Message.Id))
             .ToArray();
         WriteMessages(command.Json, matches, output);
         return 0;
@@ -231,17 +259,57 @@ internal static class CliRunner
         MailboxService service,
         TextWriter output,
         TextWriter error,
-        string? explicitPath)
+        string? explicitPath,
+        CliEnvironment environment,
+        LinuxFileSystemAdapter platformFiles)
     {
-        var id = command.Arguments[0];
-        var summary = scan.Messages.FirstOrDefault(message =>
-            string.Equals(message.Id, id, StringComparison.Ordinal) &&
-            (explicitPath is null || string.Equals(message.SourcePath, explicitPath, StringComparison.Ordinal)));
-        var sourcePath = summary?.SourcePath ?? explicitPath;
-        if (sourcePath is null)
+        if (!CliSelector.TryParse(command.Arguments[0], out var selector))
         {
-            error.WriteLine("mailbell: no such message.");
-            return 1;
+            error.WriteLine("mailbell: the message selector is invalid.");
+            return 2;
+        }
+
+        string id;
+        string sourcePath;
+        if (selector.IsNumber)
+        {
+            var row = BuildScope(command, scan, explicitPath).FirstOrDefault(entry => entry.Number == selector.Number);
+            if (row is null)
+            {
+                error.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"mailbell: no message at number {selector.Number}."));
+                return 1;
+            }
+
+            id = row.Message.Id;
+            sourcePath = row.Message.SourcePath;
+        }
+        else
+        {
+            var summary = ResolveIdSummary(scan, explicitPath, selector.Text, out var resolveError);
+            if (resolveError is not null)
+            {
+                error.WriteLine(string.Concat("mailbell: ", resolveError));
+                return 1;
+            }
+
+            if (summary is null)
+            {
+                if (explicitPath is null || selector.Text.Length != MailState.MaxIdLength)
+                {
+                    error.WriteLine(string.Concat("mailbell: no message matches '", selector.Text, "'."));
+                    return 1;
+                }
+
+                id = selector.Text;
+                sourcePath = explicitPath;
+            }
+            else
+            {
+                id = summary.Id;
+                sourcePath = summary.SourcePath;
+            }
         }
 
         var content = service.ReadMessage(sourcePath, id);
@@ -264,32 +332,42 @@ internal static class CliRunner
                 message.Attachments,
                 message.IsHtmlConverted);
             output.WriteLine(JsonSerializer.Serialize(dto, CliJsonContext.Default.CliReadDto));
-            return 0;
         }
-
-        output.Write("Subject: ");
-        output.WriteLine(message.Subject);
-        output.Write("From: ");
-        output.WriteLine(message.From);
-        output.Write("To: ");
-        output.WriteLine(message.To);
-        output.Write("Date: ");
-        output.WriteLine(message.DateText);
-        if (message.Attachments.Count > 0)
+        else
         {
-            output.Write("Attachments: ");
-            output.WriteLine(string.Join(", ", message.Attachments));
+            output.Write("Subject: ");
+            output.WriteLine(message.Subject);
+            output.Write("From: ");
+            output.WriteLine(message.From);
+            output.Write("To: ");
+            output.WriteLine(message.To);
+            output.Write("Date: ");
+            output.WriteLine(message.DateText);
+            if (message.Attachments.Count > 0)
+            {
+                output.Write("Attachments: ");
+                output.WriteLine(string.Join(", ", message.Attachments));
+            }
+
+            output.WriteLine();
+            output.WriteLine(message.Body);
         }
 
-        output.WriteLine();
-        output.WriteLine(message.Body);
+        if (!command.NoState)
+        {
+            var markService = new MailboxService(new LinuxMailboxFileSystem(platformFiles), CreateStateStore(environment, platformFiles));
+            var marked = markService.MarkRead(message.Id, true);
+            if (marked.IsFailure)
+            {
+                error.WriteLine(string.Concat("mailbell: ", marked.Error.Message));
+                return 1;
+            }
+        }
+
         return 0;
     }
 
-    private static IEnumerable<MailMessageSummary> FilterMessages(
-        CliCommand command,
-        MailboxScan scan,
-        string? explicitPath)
+    private static List<CliMessageRow> BuildScope(CliCommand command, MailboxScan scan, string? explicitPath)
     {
         IEnumerable<MailMessageSummary> query = scan.Messages;
         if (explicitPath is not null)
@@ -307,7 +385,54 @@ internal static class CliRunner
             query = query.Where(static message => !message.IsRead);
         }
 
-        return query;
+        var rows = new List<CliMessageRow>();
+        var number = 1;
+        foreach (var message in query)
+        {
+            rows.Add(new CliMessageRow(number, message));
+            number++;
+        }
+
+        return rows;
+    }
+
+    private static MailMessageSummary? ResolveIdSummary(
+        MailboxScan scan,
+        string? explicitPath,
+        string selector,
+        out string? error)
+    {
+        error = null;
+        var candidates = scan.Messages
+            .Where(message => explicitPath is null || string.Equals(message.SourcePath, explicitPath, StringComparison.Ordinal))
+            .ToArray();
+        var exact = candidates.Where(message => string.Equals(message.Id, selector, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (exact.Length == 1)
+        {
+            return exact[0];
+        }
+
+        var matches = candidates
+            .Where(message => message.Id.StartsWith(selector, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length == 0)
+        {
+            return null;
+        }
+
+        if (matches.Length > 1)
+        {
+            error = string.Concat(
+                "message prefix '",
+                selector,
+                "' is ambiguous: ",
+                string.Join(", ", matches.Take(5).Select(static message =>
+                    message.Id.Length > 8 ? message.Id[..8] : message.Id)),
+                ".");
+            return null;
+        }
+
+        return matches[0];
     }
 
     private static bool MatchesMetadata(MailMessageSummary message, string term) =>
@@ -315,35 +440,38 @@ internal static class CliRunner
         message.From.Contains(term, StringComparison.OrdinalIgnoreCase) ||
         message.Preview.Contains(term, StringComparison.OrdinalIgnoreCase);
 
-    private static void WriteMessages(bool json, IReadOnlyList<MailMessageSummary> messages, TextWriter output)
+    private static void WriteMessages(bool json, IReadOnlyList<CliMessageRow> rows, TextWriter output)
     {
         if (json)
         {
-            var items = messages.Select(static message => new CliMessageDto(
-                message.Id,
-                message.SourcePath,
-                message.SourceName,
-                message.Index,
-                message.From,
-                message.To,
-                message.Subject,
-                message.Date,
-                message.Preview,
-                message.SizeBytes,
-                message.IsRead,
-                message.IsDeleted)).ToArray();
+            var items = rows.Select(static row => new CliMessageDto(
+                row.Number,
+                row.Message.Id,
+                row.Message.SourcePath,
+                row.Message.SourceName,
+                row.Message.Index,
+                row.Message.From,
+                row.Message.To,
+                row.Message.Subject,
+                row.Message.Date,
+                row.Message.Preview,
+                row.Message.SizeBytes,
+                row.Message.IsRead,
+                row.Message.IsDeleted)).ToArray();
             output.WriteLine(JsonSerializer.Serialize(items, CliJsonContext.Default.CliMessageDtoArray));
             return;
         }
 
-        foreach (var message in messages)
+        foreach (var row in rows)
         {
+            var message = row.Message;
             var date = message.Date is { } value
                 ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
                 : "Unknown";
+            var hidden = message.IsDeleted ? " [hidden]" : string.Empty;
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{message.Id} {(message.IsRead ? "R" : "U")} {(message.IsDeleted ? "hidden" : "visible")} {date} {message.From} | {message.Subject}"));
+                $"{row.Number} {(message.IsRead ? "R" : "U")}{hidden} {date} {message.From} | {message.Subject}"));
         }
     }
 
@@ -355,15 +483,37 @@ internal static class CliRunner
     {
         var platformFiles = new LinuxFileSystemAdapter();
         var fileSystem = new LinuxMailboxFileSystem(platformFiles);
-        var store = new JsonMailStateStore(
-            Path.Combine(environment.StateDirectory, "state.json"),
-            new HardenedAtomicFileWriterFactory(),
-            platformFiles);
-        var service = new MailboxService(fileSystem, store);
-        var ids = command.Arguments;
+        var selectors = new CliSelector[command.Arguments.Count];
+        for (var index = 0; index < command.Arguments.Count; index++)
+        {
+            if (!CliSelector.TryParse(command.Arguments[index], out selectors[index]))
+            {
+                error.WriteLine("mailbell: the message selector is invalid.");
+                return 2;
+            }
+        }
+
+        var needsScan = selectors.Any(static selector =>
+            selector.IsNumber || selector.Text.Length < MailState.MaxIdLength);
+        List<string> ids;
+        if (needsScan)
+        {
+            var resolved = ResolveMutationSelection(command, selectors, environment, platformFiles, fileSystem, error);
+            if (resolved is null)
+            {
+                return 1;
+            }
+
+            ids = resolved;
+        }
+        else
+        {
+            ids = [.. selectors.Select(static selector => selector.Text)];
+        }
+
+        var service = new MailboxService(fileSystem, CreateStateStore(environment, platformFiles));
         Result<int> result = command.Verb switch
         {
-            CliVerb.MarkRead => service.MarkReadMany(ids),
             CliVerb.MarkUnread => service.MarkUnreadMany(ids),
             CliVerb.Hide => service.DeleteMany(ids),
             _ => service.RestoreMany(ids),
@@ -387,5 +537,82 @@ internal static class CliRunner
         }
 
         return 0;
+    }
+
+    private static List<string>? ResolveMutationSelection(
+        CliCommand command,
+        IReadOnlyList<CliSelector> selectors,
+        CliEnvironment environment,
+        LinuxFileSystemAdapter platformFiles,
+        LinuxMailboxFileSystem fileSystem,
+        TextWriter error)
+    {
+        var scanService = new MailboxService(
+            fileSystem,
+            new ReadOnlyMailStateStore(CreateStateStore(environment, platformFiles)));
+        if (!TryResolveExplicitSource(command, environment, scanService, error, out var explicitPath))
+        {
+            return null;
+        }
+
+        var sources = scanService.DiscoverSources(
+            environment.HomeDirectory,
+            environment.UserName,
+            command.SourcePath is null ? null : new[] { command.SourcePath });
+        var scanned = scanService.Scan(sources);
+        if (scanned.IsFailure)
+        {
+            error.WriteLine(string.Concat("mailbell: ", scanned.Error.Message));
+            return null;
+        }
+
+        var scan = scanned.Value;
+        if (WriteDiagnostics(scan, error))
+        {
+            return null;
+        }
+
+        var scope = BuildScope(command, scan, explicitPath);
+        var ids = new List<string>();
+        foreach (var selector in selectors)
+        {
+            if (selector.IsNumber)
+            {
+                var row = scope.FirstOrDefault(entry => entry.Number == selector.Number);
+                if (row is null)
+                {
+                    error.WriteLine(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"mailbell: no message at number {selector.Number}."));
+                    return null;
+                }
+
+                ids.Add(row.Message.Id);
+                continue;
+            }
+
+            if (selector.Text.Length == MailState.MaxIdLength)
+            {
+                ids.Add(selector.Text);
+                continue;
+            }
+
+            var summary = ResolveIdSummary(scan, explicitPath, selector.Text, out var resolveError);
+            if (resolveError is not null)
+            {
+                error.WriteLine(string.Concat("mailbell: ", resolveError));
+                return null;
+            }
+
+            if (summary is null)
+            {
+                error.WriteLine(string.Concat("mailbell: no message matches '", selector.Text, "'."));
+                return null;
+            }
+
+            ids.Add(summary.Id);
+        }
+
+        return ids;
     }
 }

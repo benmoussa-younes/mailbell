@@ -35,6 +35,30 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void No_arguments_prints_cli_usage_and_graphics_takes_no_other_argument()
+    {
+        var savedOutput = Console.Out;
+        var savedError = Console.Error;
+        try
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            Console.SetOut(output);
+            Console.SetError(error);
+
+            Assert.Equal(0, Program.Main([]));
+            Assert.Contains("usage: mailbell", output.ToString(), StringComparison.Ordinal);
+            Assert.Equal(2, Program.Main(["--graphics", "extra"]));
+            Assert.Contains("--graphics", error.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Console.SetOut(savedOutput);
+            Console.SetError(savedError);
+        }
+    }
+
+    [Fact]
     public void Version_and_help_exit_zero_and_unknown_usage_exits_two()
     {
         var version = Run("--version");
@@ -49,9 +73,12 @@ public sealed class CliTests : IDisposable
         Assert.Equal(2, Run("bogus").Code);
         Assert.Equal(2, Run("list", "--bogus").Code);
         Assert.Equal(2, Run("read").Code);
+        Assert.Equal(2, Run("read", "0").Code);
+        Assert.Equal(2, Run("read", "xyz").Code);
         Assert.Equal(2, Run("search").Code);
-        Assert.Equal(2, Run("mark-read").Code);
-        Assert.Equal(2, Run("mark-read", "abc", "--no-state").Code);
+        Assert.Equal(2, Run("mark-read", "1").Code);
+        Assert.Equal(2, Run("mark-unread").Code);
+        Assert.Equal(2, Run("mark-unread", "1", "--no-state").Code);
         Assert.Equal(2, Run("read", new string('a', MailState.MaxIdLength + 1)).Code);
         Assert.False(Directory.Exists(_state));
     }
@@ -78,7 +105,7 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
-    public void List_filters_hidden_and_unread_and_serializes_messages()
+    public void List_numbers_messages_newest_first_and_filters_hidden_and_unread()
     {
         var file = WriteMbox(
             "list.mbox",
@@ -87,27 +114,37 @@ public sealed class CliTests : IDisposable
             Message("Hidden target", "body three", "Wed, 03 Jan 2026 10:00:00 +0000"));
         var listed = ListJson(file);
         Assert.Equal(3, listed.Length);
+        Assert.Equal([1, 2, 3], listed.Select(static item => item.Number).ToArray());
+        Assert.Equal(
+            ["Hidden target", "Visible read", "Visible unread"],
+            listed.Select(static item => item.Subject).ToArray());
         var unreadId = listed.Single(item => item.Subject == "Visible unread").Id;
         var readId = listed.Single(item => item.Subject == "Visible read").Id;
         var hiddenId = listed.Single(item => item.Subject == "Hidden target").Id;
 
-        Assert.Equal(0, Run("hide", "--json", hiddenId).Code);
-        Assert.Equal(0, Run("mark-read", "--json", readId).Code);
+        Assert.Equal(0, Run("hide", "1", "--source", file).Code);
+        Assert.Equal(0, Run("read", "1", "--source", file).Code);
 
         var defaultList = ListJson(file);
         Assert.Equal(2, defaultList.Length);
-        Assert.Contains(defaultList, item => item.Id == unreadId);
-        Assert.Contains(defaultList, item => item.Id == readId);
+        Assert.Equal([1, 2], defaultList.Select(static item => item.Number).ToArray());
+        Assert.Equal(readId, defaultList[0].Id);
+        Assert.True(defaultList[0].IsRead);
+        Assert.Equal(unreadId, defaultList[1].Id);
+        Assert.False(defaultList[1].IsRead);
 
         var hidden = ListJson(file, "--hidden");
         Assert.Equal(3, hidden.Length);
-        Assert.Contains(hidden, item => item.Id == hiddenId && item.IsHidden);
+        Assert.Equal([1, 2, 3], hidden.Select(static item => item.Number).ToArray());
+        Assert.Equal(hiddenId, hidden[0].Id);
+        Assert.True(hidden[0].IsHidden);
 
         var all = ListJson(file, "--all");
         Assert.Equal(3, all.Length);
 
         var unread = ListJson(file, "--unread");
         Assert.Equal(unreadId, Assert.Single(unread).Id);
+        Assert.Equal(1, unread[0].Number);
 
         var withHidden = ListJson(file, "--unread", "--hidden");
         Assert.Equal(2, withHidden.Length);
@@ -116,20 +153,29 @@ public sealed class CliTests : IDisposable
         var withoutState = ListJson(file, "--no-state");
         Assert.Equal(3, withoutState.Length);
         Assert.All(withoutState, item => Assert.False(item.IsHidden));
+
+        var plain = Run("list", "--source", file);
+        Assert.Equal(0, plain.Code);
+        var lines = plain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("1 R ", lines[0], StringComparison.Ordinal);
+        Assert.StartsWith("2 U ", lines[1], StringComparison.Ordinal);
+        Assert.DoesNotContain(readId, plain.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(unreadId, plain.Out, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Read_prints_text_and_json_and_refuses_unknown_ids()
+    public void Read_prints_text_and_json_marks_read_by_default_and_no_state_stays_read_only()
     {
         var file = WriteMbox("read.mbox", Message("Read me", "the message body"));
         var message = Assert.Single(ListJson(file));
 
-        var text = Run("read", message.Id, "--source", file);
+        var text = Run("read", "1", "--source", file);
         Assert.Equal(0, text.Code);
         Assert.Contains("Subject: Read me", text.Out, StringComparison.Ordinal);
         Assert.Contains("the message body", text.Out, StringComparison.Ordinal);
+        Assert.Contains(message.Id, LoadState().ReadIds);
 
-        var json = Run("read", message.Id, "--source", file, "--json");
+        var json = Run("read", message.Id[..8], "--source", file, "--json");
         Assert.Equal(0, json.Code);
         using var document = JsonDocument.Parse(json.Out);
         Assert.Equal(message.Id, document.RootElement.GetProperty("id").GetString());
@@ -137,86 +183,50 @@ public sealed class CliTests : IDisposable
         Assert.Equal("the message body", document.RootElement.GetProperty("body").GetString());
         Assert.False(document.RootElement.GetProperty("isHtmlConverted").GetBoolean());
 
+        var noStateFile = WriteMbox("nostate-read.mbox", Message("No state read", "body"));
+        Assert.Single(ListJson(noStateFile));
+        Directory.Delete(_state, recursive: true);
+        var noState = Run("read", "1", "--source", noStateFile, "--no-state");
+        Assert.Equal(0, noState.Code);
+        Assert.Contains("No state read", noState.Out, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(_state));
+
+        var missingNumber = Run("read", "99", "--source", file);
+        Assert.Equal(1, missingNumber.Code);
         var missing = Run("read", new string('0', 32), "--source", file);
         Assert.Equal(1, missing.Code);
         Assert.NotEqual(string.Empty, missing.Err);
     }
 
     [Fact]
-    public void Search_matches_metadata_and_body_and_respects_hidden_filter()
+    public void Search_matches_metadata_and_body_and_keeps_list_numbers()
     {
         var file = WriteMbox(
             "search.mbox",
-            Message("Subject needle", "plain body"),
-            Message("Other", "body needle here"),
-            Message("Hidden needle", "hidden body"));
+            Message("Subject needle", "plain body", "Mon, 01 Jan 2026 10:00:00 +0000"),
+            Message("Other", "body needle here", "Tue, 02 Jan 2026 10:00:00 +0000"),
+            Message("Hidden needle", "hidden body", "Wed, 03 Jan 2026 10:00:00 +0000"));
         var listed = ListJson(file);
         var hiddenId = listed.Single(item => item.Subject == "Hidden needle").Id;
-        Assert.Equal(0, Run("hide", hiddenId).Code);
+        Assert.Equal(0, Run("hide", "1", "--source", file).Code);
 
         var matches = SearchJson(file, "needle");
         Assert.Equal(2, matches.Length);
-        Assert.Contains(matches, item => item.Subject == "Subject needle");
-        Assert.Contains(matches, item => item.Subject == "Other");
+        Assert.Equal([1, 2], matches.Select(static item => item.Number).ToArray());
+        Assert.Equal("Other", matches[0].Subject);
+        Assert.Equal("Subject needle", matches[1].Subject);
         Assert.DoesNotContain(matches, item => item.Id == hiddenId);
 
         var withHidden = SearchJson(file, "--hidden", "needle");
         Assert.Equal(3, withHidden.Length);
+
+        var read = Run("read", "1", "--source", file);
+        Assert.Equal(0, read.Code);
+        Assert.Contains("Subject: Other", read.Out, StringComparison.Ordinal);
+
         var text = Run("search", "needle", "--source", file);
         Assert.Equal(0, text.Code);
-        Assert.Contains("Other", text.Out, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Mutating_verbs_update_owner_only_state_and_report_counts()
-    {
-        var id = new string('a', 32);
-        var marked = Run("mark-read", id);
-        Assert.Equal(0, marked.Code);
-        Assert.Contains("mark-read: 1", marked.Out, StringComparison.Ordinal);
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_state));
-        var statePath = Path.Combine(_state, "state.json");
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(statePath));
-        Assert.Contains(id, LoadState().ReadIds);
-
-        var unread = Run("mark-unread", "--json", id);
-        Assert.Equal(0, unread.Code);
-        Assert.Contains("\"changed\":1", unread.Out, StringComparison.Ordinal);
-        Assert.DoesNotContain(id, LoadState().ReadIds);
-
-        var hidden = Run("hide", id);
-        Assert.Equal(0, hidden.Code);
-        Assert.Contains(id, LoadState().DeletedIds);
-
-        var restored = Run("restore", id);
-        Assert.Equal(0, restored.Code);
-        Assert.DoesNotContain(id, LoadState().DeletedIds);
-    }
-
-    [Fact]
-    public void Read_verbs_leave_state_untouched_and_no_state_creates_nothing()
-    {
-        var file = WriteMbox("state.mbox", Message("State check", "needle body"));
-        var message = Assert.Single(ListJson(file));
-        Assert.False(Directory.Exists(_state));
-        Assert.Equal(0, Run("sources", "--source", file).Code);
-        Assert.Equal(0, Run("list", "--source", file).Code);
-        Assert.Equal(0, Run("search", "needle", "--source", file).Code);
-        Assert.Equal(0, Run("read", message.Id, "--source", file).Code);
-        Assert.False(Directory.Exists(_state));
-
-        Assert.Equal(0, Run("hide", message.Id).Code);
-        var statePath = Path.Combine(_state, "state.json");
-        var before = File.ReadAllBytes(statePath);
-        var modified = File.GetLastWriteTimeUtc(statePath);
-        Assert.Equal(0, Run("list", "--source", file).Code);
-        Assert.Equal(0, Run("search", "needle", "--source", file).Code);
-        Assert.Equal(0, Run("read", message.Id, "--source", file).Code);
-        Assert.Equal(before, File.ReadAllBytes(statePath));
-        Assert.Equal(modified, File.GetLastWriteTimeUtc(statePath));
-
-        Assert.Equal(0, Run("list", "--no-state", "--source", file).Code);
-        Assert.Equal(before, File.ReadAllBytes(statePath));
+        Assert.StartsWith("1 R ", text.Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -229,12 +239,78 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, Run("sources", "--no-state", "--source", file).Code);
         Assert.Equal(0, Run("list", "--no-state", "--source", file).Code);
         Assert.Equal(0, Run("search", "needle", "--no-state", "--source", file).Code);
-        Assert.Equal(0, Run("read", id, "--no-state", "--source", file).Code);
+        Assert.Equal(0, Run("read", "1", "--no-state", "--source", file).Code);
+        Assert.Equal(0, Run("read", id[..8], "--no-state", "--source", file).Code);
         Assert.False(Directory.Exists(_state));
     }
 
     [Fact]
-    public void A_corrupt_or_foreign_owned_state_blocks_mutations_without_overwriting()
+    public void List_and_search_leave_state_untouched_while_read_marks_the_message()
+    {
+        var file = WriteMbox("state.mbox", Message("State check", "needle body"));
+        var message = Assert.Single(ListJson(file));
+        Assert.False(Directory.Exists(_state));
+        Assert.Equal(0, Run("sources", "--source", file).Code);
+        Assert.Equal(0, Run("list", "--source", file).Code);
+        Assert.Equal(0, Run("search", "needle", "--source", file).Code);
+        Assert.False(Directory.Exists(_state));
+
+        Assert.Equal(0, Run("hide", message.Id).Code);
+        var statePath = Path.Combine(_state, "state.json");
+        var before = File.ReadAllBytes(statePath);
+        var modified = File.GetLastWriteTimeUtc(statePath);
+        Assert.Equal(0, Run("list", "--source", file).Code);
+        Assert.Equal(0, Run("search", "needle", "--source", file).Code);
+        Assert.Equal(before, File.ReadAllBytes(statePath));
+        Assert.Equal(modified, File.GetLastWriteTimeUtc(statePath));
+
+        Assert.Equal(0, Run("list", "--no-state", "--source", file).Code);
+        Assert.Equal(before, File.ReadAllBytes(statePath));
+
+        var read = Run("read", "1", "--source", file, "--no-state");
+        Assert.Equal(0, read.Code);
+        Assert.Equal(before, File.ReadAllBytes(statePath));
+    }
+
+    [Fact]
+    public void Mutating_verbs_update_owner_only_state_with_ids_and_numbers()
+    {
+        var file = WriteMbox(
+            "mutate.mbox",
+            Message("First", "one", "Mon, 01 Jan 2026 10:00:00 +0000"),
+            Message("Second", "two", "Tue, 02 Jan 2026 10:00:00 +0000"));
+        var first = Assert.Single(ListJson(file), item => item.Subject == "First");
+        var second = Assert.Single(ListJson(file), item => item.Subject == "Second");
+        Assert.Equal(0, Run("read", "2", "--source", file).Code);
+        Assert.Contains(first.Id, LoadState().ReadIds);
+
+        var unread = Run("mark-unread", "2", "--source", file, "--json");
+        Assert.Equal(0, unread.Code);
+        Assert.Contains("\"changed\":1", unread.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(first.Id, LoadState().ReadIds);
+
+        var hidden = Run("hide", "1", "--source", file);
+        Assert.Equal(0, hidden.Code);
+        Assert.Contains("hide: 1", hidden.Out, StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_state));
+        var statePath = Path.Combine(_state, "state.json");
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(statePath));
+        Assert.Contains(second.Id, LoadState().DeletedIds);
+
+        var restored = Run("restore", "1", "--all", "--source", file);
+        Assert.Equal(0, restored.Code);
+        Assert.Contains("restore: 1", restored.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(second.Id, LoadState().DeletedIds);
+
+        var arbitrary = new string('b', 32);
+        Assert.Equal(0, Run("hide", arbitrary).Code);
+        Assert.Contains(arbitrary, LoadState().DeletedIds);
+        Assert.Equal(0, Run("restore", "--json", arbitrary).Code);
+        Assert.DoesNotContain(arbitrary, LoadState().DeletedIds);
+    }
+
+    [Fact]
+    public void A_corrupt_or_foreign_owned_state_blocks_reads_and_mutations_without_overwriting()
     {
         var file = WriteMbox("badstate.mbox", Message("State error", "body"));
         var id = Assert.Single(ListJson(file)).Id;
@@ -244,9 +320,12 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(statePath, "{not json");
         File.SetUnixFileMode(statePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         var corruptBefore = File.ReadAllBytes(statePath);
-        var corrupt = Run("mark-read", id);
+        var corrupt = Run("hide", id);
         Assert.Equal(1, corrupt.Code);
         Assert.NotEqual(string.Empty, corrupt.Err);
+        Assert.Equal(corruptBefore, File.ReadAllBytes(statePath));
+        var corruptRead = Run("read", "1", "--source", file);
+        Assert.Equal(1, corruptRead.Code);
         Assert.Equal(corruptBefore, File.ReadAllBytes(statePath));
 
         File.WriteAllText(statePath, "{\"initialized\":true,\"knownIds\":[],\"readIds\":[],\"deletedIds\":[]}");
@@ -254,7 +333,7 @@ public sealed class CliTests : IDisposable
             statePath,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
         var modeBefore = File.ReadAllBytes(statePath);
-        var mode = Run("hide", id);
+        var mode = Run("mark-unread", id);
         Assert.Equal(1, mode.Code);
         Assert.NotEqual(string.Empty, mode.Err);
         Assert.Equal(modeBefore, File.ReadAllBytes(statePath));
@@ -313,7 +392,9 @@ public sealed class CliTests : IDisposable
         return path;
     }
 
-    private (string Id, string Subject, bool IsHidden, bool IsRead)[] ListJson(string source, params string[] options)
+    private (int Number, string Id, string Subject, bool IsHidden, bool IsRead)[] ListJson(
+        string source,
+        params string[] options)
     {
         var args = new List<string> { "list", "--source", source, "--json" };
         args.AddRange(options);
@@ -321,13 +402,16 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, run.Code);
         using var document = JsonDocument.Parse(run.Out);
         return [.. document.RootElement.EnumerateArray().Select(item => (
+            item.GetProperty("number").GetInt32(),
             item.GetProperty("id").GetString()!,
             item.GetProperty("subject").GetString()!,
             item.GetProperty("isHidden").GetBoolean(),
             item.GetProperty("isRead").GetBoolean()))];
     }
 
-    private (string Id, string Subject, bool IsHidden, bool IsRead)[] SearchJson(string source, params string[] arguments)
+    private (int Number, string Id, string Subject, bool IsHidden, bool IsRead)[] SearchJson(
+        string source,
+        params string[] arguments)
     {
         var args = new List<string> { "search" };
         args.AddRange(arguments);
@@ -336,6 +420,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, run.Code);
         using var document = JsonDocument.Parse(run.Out);
         return [.. document.RootElement.EnumerateArray().Select(item => (
+            item.GetProperty("number").GetInt32(),
             item.GetProperty("id").GetString()!,
             item.GetProperty("subject").GetString()!,
             item.GetProperty("isHidden").GetBoolean(),

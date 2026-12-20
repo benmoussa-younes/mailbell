@@ -1,11 +1,12 @@
 mailbell (0.3.0-1) unstable; urgency=medium
 
   * Add headless CLI subcommands on the same mailbell binary: sources, list,
-    read, search, mark-read, mark-unread, hide and restore, with --json,
-    --no-state and --source; no arguments launches the desktop viewer.
-  * Read commands leave state untouched; mutating commands lock and merge
-    owner-only state with the GUI; state resolves per effective uid.
-  * Raise the mbox bound to 64 MiB with bounded streaming scans.
+    read, search, mark-unread, hide and restore, with --json, --no-state and
+    --source; no arguments prints usage and --graphics opens the GUI.
+  * Number list and search results newest first; read accepts a number, id
+    prefix or full id, marks read by default and stays read-only with
+    --no-state; mutating commands lock and merge owner-only state.
+  * Scroll and virtualize long reader bodies; use the dark icon tile.
 
  -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Sun, 20 Dec 2026 12:00:00 +0000
 

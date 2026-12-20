@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using Core.Results;
-using Mailbell.Core.State;
 
 namespace Mailbell.App.Cli;
 
@@ -12,12 +11,11 @@ internal static class CliParser
         usage: mailbell [--version | --help]
                mailbell sources [--source PATH] [--json] [--no-state]
                mailbell list [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
-               mailbell read <id> [--source PATH] [--json] [--no-state]
+               mailbell read <number | id> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
                mailbell search <term> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
-               mailbell mark-read <id>... [--json]
-               mailbell mark-unread <id>... [--json]
-               mailbell hide <id>... [--json]
-               mailbell restore <id>... [--json]
+               mailbell mark-unread <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
+               mailbell hide <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
+               mailbell restore <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
         """;
 
     internal static Result<CliCommand> Parse(IReadOnlyList<string> args)
@@ -69,27 +67,27 @@ internal static class CliParser
             }
             else if (token == "--unread")
             {
-                if (!IsSearchVerb(verb))
+                if (!SupportsSelection(verb))
                 {
-                    return UsageError("--unread is only valid for list and search.");
+                    return UsageError("--unread is not valid for this command.");
                 }
 
                 unread = true;
             }
             else if (token is "--hidden" or "--all")
             {
-                if (!IsSearchVerb(verb))
+                if (!SupportsSelection(verb))
                 {
-                    return UsageError("--hidden and --all are only valid for list and search.");
+                    return UsageError("--hidden and --all are not valid for this command.");
                 }
 
                 includeHidden = true;
             }
             else if (token == "--source")
             {
-                if (!IsReadVerb(verb))
+                if (!SupportsSource(verb))
                 {
-                    return UsageError("--source is only valid for read commands.");
+                    return UsageError("--source is not valid for this command.");
                 }
 
                 if (sourcePath is not null)
@@ -131,7 +129,6 @@ internal static class CliParser
 
     internal static string VerbName(CliVerb verb) => verb switch
     {
-        CliVerb.MarkRead => "mark-read",
         CliVerb.MarkUnread => "mark-unread",
         CliVerb.Hide => "hide",
         CliVerb.Restore => "restore",
@@ -152,9 +149,9 @@ internal static class CliParser
             case CliVerb.List:
                 return arguments.Count == 0 ? null : UsageError("unexpected argument.");
             case CliVerb.Read:
-                if (arguments.Count != 1 || !IsValidId(arguments[0]))
+                if (arguments.Count != 1 || !CliSelector.TryParse(arguments[0], out _))
                 {
-                    return UsageError("read needs one message id.");
+                    return UsageError("read needs one message number or id.");
                 }
 
                 return null;
@@ -170,14 +167,14 @@ internal static class CliParser
                 {
                     if (arguments.Count == 0)
                     {
-                        return UsageError("the command needs at least one message id.");
+                        return UsageError("the command needs at least one message number or id.");
                     }
 
-                    foreach (var id in arguments)
+                    foreach (var selector in arguments)
                     {
-                        if (!IsValidId(id))
+                        if (!CliSelector.TryParse(selector, out _))
                         {
-                            return UsageError("the message id is invalid.");
+                            return UsageError("the message selector is invalid.");
                         }
                     }
                 }
@@ -186,16 +183,16 @@ internal static class CliParser
         }
     }
 
-    private static bool IsValidId(string id) =>
-        !string.IsNullOrWhiteSpace(id) && id.Length <= MailState.MaxIdLength;
-
     private static bool IsReadVerb(CliVerb verb) =>
         verb is CliVerb.Sources or CliVerb.List or CliVerb.Read or CliVerb.Search;
 
-    private static bool IsSearchVerb(CliVerb verb) => verb is CliVerb.List or CliVerb.Search;
+    private static bool SupportsSource(CliVerb verb) => IsReadVerb(verb) || IsMutatingVerb(verb);
+
+    private static bool SupportsSelection(CliVerb verb) =>
+        verb is CliVerb.List or CliVerb.Search or CliVerb.Read || IsMutatingVerb(verb);
 
     private static bool IsMutatingVerb(CliVerb verb) =>
-        verb is CliVerb.MarkRead or CliVerb.MarkUnread or CliVerb.Hide or CliVerb.Restore;
+        verb is CliVerb.MarkUnread or CliVerb.Hide or CliVerb.Restore;
 
     private static bool TryParseVerb(string value, out CliVerb verb)
     {
@@ -212,9 +209,6 @@ internal static class CliParser
                 return true;
             case "search":
                 verb = CliVerb.Search;
-                return true;
-            case "mark-read":
-                verb = CliVerb.MarkRead;
                 return true;
             case "mark-unread":
                 verb = CliVerb.MarkUnread;

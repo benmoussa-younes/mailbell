@@ -10,7 +10,8 @@ A Debian workstation receives mail from security, package and audit tools, but
 the desktop has no simple reader and `bsd-mailx` needs a terminal. Mail Bell is
 a lightweight two-pane desktop viewer for that local mail:
 
-- Message list, plain-text reader, full-text search, source filter, multi-select actions.
+- Message list, scrollable plain-text reader with virtualized long-message chunks, full-text search, source filter, multi-select actions.
+- Headless CLI on the same binary: numbered newest-first list, search, read and state commands.
 - Logical hide/restore with undo, per-source notification mute and session-bus notifications.
 - Read-only on mbox and Maildir: never sends mail, never uses the network and keeps read/hidden state in an owner-only file.
 
@@ -30,7 +31,8 @@ dotnet build Mailbell.slnx -c Release
 dotnet test  Mailbell.slnx -c Release --no-build
 packaging/build-deb.sh
 sudo apt-get install ./artifacts/mailbell_0.3.0-1_amd64.deb
-mailbell
+mailbell --help
+mailbell --graphics
 ```
 
 By default Mail Bell reads:
@@ -41,21 +43,30 @@ By default Mail Bell reads:
 
 ## Command line
 
-`mailbell` with no arguments starts the desktop viewer. With a command it runs
-headless without a display:
+`mailbell` is CLI-first: no arguments prints usage, commands run headless
+without a display, and `mailbell --graphics` (used by the desktop entry) opens
+the desktop viewer.
 
 - `mailbell sources [--source PATH] [--json] [--no-state]`
 - `mailbell list [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
-- `mailbell read <id> [--source PATH] [--json] [--no-state]`
+- `mailbell read <number|id> [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
 - `mailbell search <term> [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
-- `mailbell mark-read <id>...`, `mark-unread`, `hide`, `restore` (`--json`)
-- `mailbell --version`, `mailbell --help`
+- `mailbell mark-unread <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
+- `mailbell hide <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
+- `mailbell restore <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
+- `mailbell --version`, `mailbell --help`, `mailbell --graphics`
+
+`list` and `search` print newest first numbered from 1; `search` keeps the
+list numbers. `<number|id>` accepts a number from the list, a unique id prefix
+or the full id, and `--json` includes both `number` and the full `id`. `read`
+prints the full message and marks it read by default; `--no-state` runs
+without loading or saving state. `sources`, `list` and `search` never write
+state; mutating commands lock and merge the owner-only state file.
 
 Exit status is 0 on success, 1 on an operational error such as an unreadable
 or refused source, a state error or an unknown message, and 2 on a usage
-error. Read commands never write state; mutating commands lock and merge the
-owner-only state file. Mail Bell never sends mail, never uses the network and
-never modifies mail files.
+error. Mail Bell never sends mail, never uses the network and never modifies
+mail files.
 
 ## Help
 

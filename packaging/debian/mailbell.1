@@ -4,13 +4,15 @@ mailbell \- read local system and home mbox and Maildir mail on Debian
 .SH SYNOPSIS
 .B mailbell
 .br
+.B mailbell --graphics
+.br
 .B mailbell
 .I command
 [\fIoptions\fR]
 .SH DESCRIPTION
-Mail Bell is a lightweight desktop application and command-line reader for
-local mail. With no arguments it opens the desktop viewer. With a command it
-runs headless without a display and reads local mbox and Maildir mail.
+Mail Bell is a command-line reader and desktop viewer for local mail. With no
+arguments it prints usage; with a command it runs headless without a display;
+with \fB--graphics\fR it opens the desktop viewer.
 .PP
 It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox and
 ~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including Maildir++
@@ -31,40 +33,44 @@ muted per source in Preferences.
 List discovered sources and their counts.
 .TP
 .B list
-List messages; reads state but never writes it.
+List messages newest first, numbered from 1; reads state but never writes it.
 .TP
-.B read \fIid\fR
-Print one message as plain text.
+.B read \fInumber|id\fR
+Print one full message as plain text and mark it read. The selector accepts a
+list number, a unique id prefix or the full id. Without \fB--no-state\fR it
+writes the read flag to the owner-only state file.
 .TP
 .B search \fIterm\fR
-Search message metadata and bodies.
+Search message metadata and bodies; results keep the list numbers.
 .TP
-.B mark-read \fIid\fR...
+.B mark-unread \fInumber|id\fR...
 .TP
-.B mark-unread \fIid\fR...
+.B hide \fInumber|id\fR...
 .TP
-.B hide \fIid\fR...
-.TP
-.B restore \fIid\fR...
-Update owner-only read or hidden state; concurrent writers lock and merge the
+.B restore \fInumber|id\fR...
+Update owner-only hidden or read state; concurrent writers lock and merge the
 state file.
 .SH OPTIONS
+.TP
+.B --graphics
+Open the desktop viewer.
 .TP
 .B --source \fIPATH\fR
 Include another mbox file or Maildir directory; a missing, symbolic-link or
 non-regular source is refused.
 .TP
 .B --unread
-Limit list or search to unread messages.
+Limit list, search, read or state selection to unread messages.
 .TP
 .B --hidden, --all
-Include hidden messages in list or search.
+Include hidden messages in list, search, read or state selection.
 .TP
 .B --json
-Emit source-generated camelCase JSON.
+Emit source-generated camelCase JSON, including message numbers and full ids.
 .TP
 .B --no-state
-Disable state loading and saving for read commands.
+Disable state loading and saving for read commands; \fBread\fR does not mark
+the message read.
 .TP
 .B --version, -V
 Print the version and exit.

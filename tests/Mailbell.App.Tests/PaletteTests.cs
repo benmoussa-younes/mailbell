@@ -55,14 +55,23 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void The_product_icon_uses_the_verdant_signal_palette()
+    public void The_product_icon_uses_the_verdant_signal_palette_and_dark_tile()
     {
         var icon = File.ReadAllText(FindRepositoryFile("packaging/icons/mailbell.svg")).ToLowerInvariant();
 
+        Assert.Contains("fill=\"#041f16\"", icon, StringComparison.Ordinal);
         Assert.Contains("#047857", icon, StringComparison.Ordinal);
         Assert.Contains("#ffffff", icon, StringComparison.Ordinal);
         Assert.Contains("#a7f3d0", icon, StringComparison.Ordinal);
         Assert.DoesNotContain("#10b981", icon, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_desktop_entry_launches_the_graphics_entry_point()
+    {
+        var desktop = File.ReadAllText(FindRepositoryFile("packaging/mailbell.desktop"));
+
+        Assert.Contains("Exec=mailbell --graphics", desktop, StringComparison.Ordinal);
     }
 
     private static string FindRepositoryFile(string relative)

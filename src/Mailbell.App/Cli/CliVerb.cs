@@ -11,7 +11,6 @@ internal enum CliVerb
     List,
     Read,
     Search,
-    MarkRead,
     MarkUnread,
     Hide,
     Restore,
