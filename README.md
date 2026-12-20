@@ -48,20 +48,24 @@ without a display, and `mailbell --graphics` (used by the desktop entry) opens
 the desktop viewer.
 
 - `mailbell sources [--source PATH] [--json] [--no-state]`
-- `mailbell list [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
+- `mailbell list [--limit N|all] [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
 - `mailbell read <number|id> [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
-- `mailbell search <term> [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
+- `mailbell search <term> [--limit N|all] [--unread] [--hidden|--all] [--source PATH] [--json] [--no-state]`
 - `mailbell mark-unread <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
 - `mailbell hide <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
 - `mailbell restore <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
 - `mailbell --version`, `mailbell --help`, `mailbell --graphics`
 
-`list` and `search` print newest first numbered from 1; `search` keeps the
-list numbers. `<number|id>` accepts a number from the list, a unique id prefix
-or the full id, and `--json` includes both `number` and the full `id`. `read`
-prints the full message and marks it read by default; `--no-state` runs
-without loading or saving state. `sources`, `list` and `search` never write
-state; mutating commands lock and merge the owner-only state file.
+`list` and `search` print a tab-separated table
+`# State Date Time From Subject`, newest first, showing 10 rows by default
+(`--limit N` or `--limit all` shows more; a stderr note reports omitted rows).
+`State` is `Hidden`, `Read` or `Unread`; `From` is the sender display name
+without the address. `search` keeps the list numbers. `<number|id>` accepts a
+number from the list, a unique id prefix or the full id, and `--json` includes
+both `number` and the full `id`. `read` prints the full message and marks it
+read by default; `--no-state` runs without loading or saving state. `sources`,
+`list` and `search` never write state; mutating commands lock and merge the
+owner-only state file.
 
 Exit status is 0 on success, 1 on an operational error such as an unreadable
 or refused source, a state error or an unknown message, and 2 on a usage

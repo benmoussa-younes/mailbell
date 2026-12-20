@@ -85,7 +85,7 @@ internal static class CliRunner
         var result = command.Verb switch
         {
             CliVerb.Sources => WriteSources(command, scan, output, explicitPath),
-            CliVerb.List => WriteList(command, scan, output, explicitPath),
+            CliVerb.List => WriteList(command, scan, output, error, explicitPath),
             CliVerb.Search => WriteSearch(command, scan, service, output, error, explicitPath),
             _ => WriteRead(command, scan, service, output, error, explicitPath, environment, platformFiles),
         };
@@ -199,12 +199,28 @@ internal static class CliRunner
         return 0;
     }
 
-    private static int WriteList(CliCommand command, MailboxScan scan, TextWriter output, string? explicitPath)
+    private static int WriteList(
+        CliCommand command,
+        MailboxScan scan,
+        TextWriter output,
+        TextWriter error,
+        string? explicitPath)
     {
         var rows = BuildScope(command, scan, explicitPath);
-        WriteMessages(command.Json, rows, output);
+        var shown = TakeLimit(rows, command.Limit);
+        WriteMessages(command.Json, shown, output);
+        if (shown.Count < rows.Count)
+        {
+            error.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"mailbell: showing {shown.Count} of {rows.Count} messages; use --limit N or --limit all."));
+        }
+
         return 0;
     }
+
+    private static List<CliMessageRow> TakeLimit(List<CliMessageRow> rows, int limit) =>
+        limit >= rows.Count ? rows : rows.GetRange(0, Math.Max(limit, 0));
 
     private static int WriteSearch(
         CliCommand command,
@@ -248,8 +264,16 @@ internal static class CliRunner
 
         var matches = rows
             .Where(row => metadata.Contains(row.Message.Id) || bodyMatches.Contains(row.Message.Id))
-            .ToArray();
-        WriteMessages(command.Json, matches, output);
+            .ToList();
+        var shown = TakeLimit(matches, command.Limit);
+        WriteMessages(command.Json, shown, output);
+        if (shown.Count < matches.Count)
+        {
+            error.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"mailbell: showing {shown.Count} of {matches.Count} matches; use --limit N or --limit all."));
+        }
+
         return 0;
     }
 
@@ -440,7 +464,7 @@ internal static class CliRunner
         message.From.Contains(term, StringComparison.OrdinalIgnoreCase) ||
         message.Preview.Contains(term, StringComparison.OrdinalIgnoreCase);
 
-    private static void WriteMessages(bool json, IReadOnlyList<CliMessageRow> rows, TextWriter output)
+    private static void WriteMessages(bool json, List<CliMessageRow> rows, TextWriter output)
     {
         if (json)
         {
@@ -462,18 +486,57 @@ internal static class CliRunner
             return;
         }
 
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        output.WriteLine("#\tState\tDate\tTime\tFrom\tSubject");
         foreach (var row in rows)
         {
             var message = row.Message;
-            var date = message.Date is { } value
-                ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-                : "Unknown";
-            var hidden = message.IsDeleted ? " [hidden]" : string.Empty;
+            var date = message.Date?.ToLocalTime();
+            var state = message.IsDeleted ? "Hidden" : message.IsRead ? "Read" : "Unread";
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{row.Number} {(message.IsRead ? "R" : "U")}{hidden} {date} {message.From} | {message.Subject}"));
+                $"{row.Number}\t{state}\t{date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "Unknown"}\t{date?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "--:--"}\t{SenderName(message.From)}\t{SanitizeColumn(message.Subject)}"));
         }
     }
+
+    private static string SenderName(string from)
+    {
+        var value = from.Trim();
+        var open = value.IndexOf('<', StringComparison.Ordinal);
+        if (open >= 0)
+        {
+            var name = value[..open].Trim().Trim('"');
+            if (name.Length > 0)
+            {
+                return SanitizeColumn(name);
+            }
+
+            var close = value.IndexOf('>', open + 1);
+            var address = close > open ? value[(open + 1)..close] : value[(open + 1)..];
+            return SanitizeColumn(LocalPart(address));
+        }
+
+        return SanitizeColumn(LocalPart(value));
+    }
+
+    private static string LocalPart(string address)
+    {
+        var value = address.Trim().Trim('"');
+        if (value.Length == 0)
+        {
+            return "Unknown sender";
+        }
+
+        var at = value.IndexOf('@', StringComparison.Ordinal);
+        return at > 0 ? value[..at] : value;
+    }
+
+    private static string SanitizeColumn(string value) =>
+        value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
 
     private static int RunMutation(
         CliCommand command,

@@ -1,18 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Globalization;
 using Core.Results;
 
 namespace Mailbell.App.Cli;
 
 internal static class CliParser
 {
+    internal const int DefaultListLimit = 10;
+
     internal const string Usage = """
         usage: mailbell [--version | --help | --graphics]
                mailbell sources [--source PATH] [--json] [--no-state]
-               mailbell list [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
+               mailbell list [--limit N | --limit all] [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
                mailbell read <number | id> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
-               mailbell search <term> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
+               mailbell search <term> [--limit N | --limit all] [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
                mailbell mark-unread <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
                mailbell hide <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
                mailbell restore <number | id>... [--unread] [--hidden | --all] [--source PATH] [--json]
@@ -31,14 +34,14 @@ internal static class CliParser
         if (first is "--version" or "-V")
         {
             return args.Count == 1
-                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Version, false, false, false, false, null, []))
+                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Version, false, false, false, false, null, 0, []))
                 : UsageError("--version takes no other argument.");
         }
 
         if (first is "--help" or "-h")
         {
             return args.Count == 1
-                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Help, false, false, false, false, null, []))
+                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Help, false, false, false, false, null, 0, []))
                 : UsageError("--help takes no other argument.");
         }
 
@@ -52,6 +55,8 @@ internal static class CliParser
         var unread = false;
         var includeHidden = false;
         string? sourcePath = null;
+        var limit = verb is CliVerb.List or CliVerb.Search ? DefaultListLimit : 0;
+        var limitSet = false;
         var arguments = new List<string>();
 
         for (var index = 1; index < args.Count; index++)
@@ -82,6 +87,40 @@ internal static class CliParser
                 }
 
                 includeHidden = true;
+            }
+            else if (token == "--limit")
+            {
+                if (verb is not (CliVerb.List or CliVerb.Search))
+                {
+                    return UsageError("--limit is only valid for list and search.");
+                }
+
+                if (limitSet)
+                {
+                    return UsageError("--limit may be given only once.");
+                }
+
+                if (index + 1 >= args.Count || string.IsNullOrWhiteSpace(args[index + 1]))
+                {
+                    return UsageError("--limit needs a positive count or 'all'.");
+                }
+
+                var value = args[++index];
+                if (string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
+                {
+                    limit = int.MaxValue;
+                }
+                else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit) &&
+                         parsedLimit > 0)
+                {
+                    limit = parsedLimit;
+                }
+                else
+                {
+                    return UsageError("--limit needs a positive count or 'all'.");
+                }
+
+                limitSet = true;
             }
             else if (token == "--source")
             {
@@ -124,7 +163,7 @@ internal static class CliParser
         }
 
         return Result<CliCommand>.Success(
-            new CliCommand(verb, json, noState, unread, includeHidden, sourcePath, arguments));
+            new CliCommand(verb, json, noState, unread, includeHidden, sourcePath, limit, arguments));
     }
 
     internal static string VerbName(CliVerb verb) => verb switch

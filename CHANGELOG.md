@@ -7,12 +7,14 @@
   runs `mailbell --graphics`. CLI verbs: `sources`, `list`, `read`, `search`,
   `mark-unread`, `hide`, `restore`, with `--json`, `--no-state`, `--source`,
   `--unread`, `--hidden`/`--all`, `--version` and `--help`.
-- `list` and `search` show newest first numbered from 1; `read` and the
-  mutating verbs accept a number, unique id prefix or full id, and `search`
-  keeps list numbers. `read` prints the full message and marks it read by
-  default (use `--no-state` for a read-only run); `mark-unread`, `hide` and
-  `restore` update locked/merged owner-only state with concurrent desktop and
-  CLI writers.
+- `list` and `search` show newest first numbered from 1 as a tab-separated
+  table (`#`, `State` Hidden/Read/Unread, `Date`, `Time`, sender display name
+  without address, `Subject`), showing 10 rows by default with `--limit N` or
+  `--limit all`; `read` and the mutating verbs accept a number, unique id
+  prefix or full id, and `search` keeps list numbers. `read` prints the full
+  message and marks it read by default (use `--no-state` for a read-only run);
+  `mark-unread`, `hide` and `restore` update locked/merged owner-only state
+  with concurrent desktop and CLI writers.
 - Add a scrollable reader with virtualized line chunks so long messages such
   as AIDE reports display completely without laying out the whole body.
 - Resolve the state directory from the effective uid (root uses `/root`),

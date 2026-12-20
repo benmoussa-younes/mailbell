@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Globalization;
 using System.Text.Json;
 using Core.Platform.Linux;
 using Mailbell.App.Adapters;
@@ -158,10 +159,29 @@ public sealed class CliTests : IDisposable
         var plain = Run("list", "--source", file);
         Assert.Equal(0, plain.Code);
         var lines = plain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.StartsWith("1 R ", lines[0], StringComparison.Ordinal);
-        Assert.StartsWith("2 U ", lines[1], StringComparison.Ordinal);
+        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", lines[0]);
+        var firstRow = lines[1].Split('\t');
+        Assert.Equal("1", firstRow[0]);
+        Assert.Equal("Read", firstRow[1]);
+        var firstDate = new DateTimeOffset(2026, 1, 2, 10, 0, 0, TimeSpan.Zero).ToLocalTime();
+        Assert.Equal(firstDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), firstRow[2]);
+        Assert.Equal(firstDate.ToString("HH:mm", CultureInfo.InvariantCulture), firstRow[3]);
+        Assert.Equal("Alice", firstRow[4]);
+        Assert.Equal("Visible read", firstRow[5]);
+        var secondRow = lines[2].Split('\t');
+        Assert.Equal("2", secondRow[0]);
+        Assert.Equal("Unread", secondRow[1]);
+        Assert.Equal("Alice", secondRow[4]);
         Assert.DoesNotContain(readId, plain.Out, StringComparison.Ordinal);
         Assert.DoesNotContain(unreadId, plain.Out, StringComparison.Ordinal);
+
+        var hiddenPlain = Run("list", "--hidden", "--source", file);
+        Assert.Equal(0, hiddenPlain.Code);
+        var hiddenRows = hiddenPlain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var hiddenRow = hiddenRows[1].Split('\t');
+        Assert.Equal("1", hiddenRow[0]);
+        Assert.Equal("Hidden", hiddenRow[1]);
+        Assert.Equal("Hidden target", hiddenRow[5]);
     }
 
     [Fact]
@@ -227,7 +247,76 @@ public sealed class CliTests : IDisposable
 
         var text = Run("search", "needle", "--source", file);
         Assert.Equal(0, text.Code);
-        Assert.StartsWith("1 R ", text.Out, StringComparison.Ordinal);
+        var lines = text.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", lines[0]);
+        var firstRow = lines[1].Split('\t');
+        Assert.Equal("1", firstRow[0]);
+        Assert.Equal("Read", firstRow[1]);
+        Assert.Equal("Alice", firstRow[4]);
+        Assert.Equal("Other", firstRow[5]);
+    }
+
+    [Fact]
+    public void List_defaults_to_ten_rows_uses_table_columns_and_limits_on_request()
+    {
+        var baseDate = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
+        var messages = Enumerable.Range(1, 12)
+            .Select(index => Message(
+                string.Create(CultureInfo.InvariantCulture, $"Subject {index}"),
+                "body",
+                string.Concat(
+                    (baseDate.AddMinutes(index)).ToString("ddd, dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture),
+                    " +0000")))
+            .ToArray();
+        var file = WriteMbox("limit.mbox", messages);
+
+        var defaultRun = Run("list", "--source", file);
+        Assert.Equal(0, defaultRun.Code);
+        var defaultLines = defaultRun.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(11, defaultLines.Length);
+        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", defaultLines[0]);
+        Assert.Equal("Subject 12", defaultLines[1].Split('\t')[5]);
+        Assert.Equal("Subject 3", defaultLines[10].Split('\t')[5]);
+        Assert.Contains("showing 10 of 12 messages", defaultRun.Err, StringComparison.Ordinal);
+
+        var jsonDefault = ListJson(file);
+        Assert.Equal(10, jsonDefault.Length);
+        Assert.Equal(10, jsonDefault[^1].Number);
+        var limited = ListJson(file, "--limit", "12");
+        Assert.Equal(12, limited.Length);
+        var all = ListJson(file, "--limit", "all");
+        Assert.Equal(12, all.Length);
+        var limitedPlain = Run("list", "--source", file, "--limit", "12");
+        Assert.Equal(0, limitedPlain.Code);
+        Assert.Equal(13, limitedPlain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Equal(string.Empty, limitedPlain.Err);
+
+        var eleventh = Run("read", "11", "--source", file, "--no-state");
+        Assert.Equal(0, eleventh.Code);
+        Assert.Contains("Subject: Subject 2", eleventh.Out, StringComparison.Ordinal);
+
+        Assert.Equal(2, Run("list", "--source", file, "--limit", "0").Code);
+        Assert.Equal(2, Run("list", "--source", file, "--limit", "many").Code);
+        Assert.Equal(2, Run("read", "1", "--source", file, "--limit", "all").Code);
+    }
+
+    [Fact]
+    public void List_shows_only_the_sender_display_name_when_an_address_is_present()
+    {
+        var file = WriteMbox(
+            "sender.mbox",
+            Message("AIDE", "body", "Thu, 01 Jan 2026 10:00:00 +0000", "Advanced Intrusion Detection Environment <_aide@example.test>"),
+            Message("Root", "body", "Thu, 01 Jan 2026 09:00:00 +0000", "root <root@example.test>"),
+            Message("Angle only", "body", "Thu, 01 Jan 2026 08:00:00 +0000", "<daemon@example.test>"),
+            Message("Bare", "body", "Thu, 01 Jan 2026 07:00:00 +0000", "bob@example.test"));
+        var run = Run("list", "--source", file, "--limit", "all");
+
+        Assert.Equal(0, run.Code);
+        var rows = run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("Advanced Intrusion Detection Environment", rows[1].Split('\t')[4]);
+        Assert.Equal("root", rows[2].Split('\t')[4]);
+        Assert.Equal("daemon", rows[3].Split('\t')[4]);
+        Assert.Equal("bob", rows[4].Split('\t')[4]);
     }
 
     [Fact]
@@ -459,10 +548,14 @@ public sealed class CliTests : IDisposable
         return loaded.Value;
     }
 
-    private static string Message(string subject, string body, string date = "Thu, 01 Jan 2026 10:00:00 +0000") =>
+    private static string Message(
+        string subject,
+        string body,
+        string date = "Thu, 01 Jan 2026 10:00:00 +0000",
+        string from = "Alice <alice@example.test>") =>
         string.Concat(
             "From a@example.test Mon Jan  1 10:00:00 2026\n",
-            "From: Alice <alice@example.test>\n",
+            "From: ", from, "\n",
             "To: Bob <bob@example.test>\n",
             "Subject: ", subject, "\n",
             "Date: ", date, "\n",

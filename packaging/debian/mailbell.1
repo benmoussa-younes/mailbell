@@ -33,7 +33,9 @@ muted per source in Preferences.
 List discovered sources and their counts.
 .TP
 .B list
-List messages newest first, numbered from 1; reads state but never writes it.
+List messages newest first, numbered from 1, as a tab-separated table of
+number, state (Hidden, Read or Unread), date, time, sender display name and
+subject; 10 rows are shown by default. Reads state but never writes it.
 .TP
 .B read \fInumber|id\fR
 Print one full message as plain text and mark it read. The selector accepts a
@@ -41,7 +43,8 @@ list number, a unique id prefix or the full id. Without \fB--no-state\fR it
 writes the read flag to the owner-only state file.
 .TP
 .B search \fIterm\fR
-Search message metadata and bodies; results keep the list numbers.
+Search message metadata and bodies in the same table; results keep the list
+numbers and show 10 rows by default.
 .TP
 .B mark-unread \fInumber|id\fR...
 .TP
@@ -54,6 +57,9 @@ state file.
 .TP
 .B --graphics
 Open the desktop viewer.
+.TP
+.B --limit \fIN\fR, --limit all
+Show at most N rows (default 10) or all rows for list and search.
 .TP
 .B --source \fIPATH\fR
 Include another mbox file or Maildir directory; a missing, symbolic-link or

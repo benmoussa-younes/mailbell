@@ -10,4 +10,5 @@ internal sealed record CliCommand(
     bool Unread,
     bool IncludeHidden,
     string? SourcePath,
+    int Limit,
     IReadOnlyList<string> Arguments);
