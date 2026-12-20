@@ -158,9 +158,10 @@ public sealed class CliTests : IDisposable
 
         var plain = Run("list", "--source", file);
         Assert.Equal(0, plain.Code);
-        var lines = plain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", lines[0]);
-        var firstRow = lines[1].Split('\t');
+        Assert.DoesNotContain('\t', plain.Out);
+        var table = ParseTable(plain.Out);
+        Assert.Equal(["#", "State", "Date", "Time", "From", "Subject"], table.Header);
+        var firstRow = table.Rows[0];
         Assert.Equal("1", firstRow[0]);
         Assert.Equal("Read", firstRow[1]);
         var firstDate = new DateTimeOffset(2026, 1, 2, 10, 0, 0, TimeSpan.Zero).ToLocalTime();
@@ -168,7 +169,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(firstDate.ToString("HH:mm", CultureInfo.InvariantCulture), firstRow[3]);
         Assert.Equal("Alice", firstRow[4]);
         Assert.Equal("Visible read", firstRow[5]);
-        var secondRow = lines[2].Split('\t');
+        var secondRow = table.Rows[1];
         Assert.Equal("2", secondRow[0]);
         Assert.Equal("Unread", secondRow[1]);
         Assert.Equal("Alice", secondRow[4]);
@@ -177,11 +178,10 @@ public sealed class CliTests : IDisposable
 
         var hiddenPlain = Run("list", "--hidden", "--source", file);
         Assert.Equal(0, hiddenPlain.Code);
-        var hiddenRows = hiddenPlain.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var hiddenRow = hiddenRows[1].Split('\t');
-        Assert.Equal("1", hiddenRow[0]);
-        Assert.Equal("Hidden", hiddenRow[1]);
-        Assert.Equal("Hidden target", hiddenRow[5]);
+        var hiddenTable = ParseTable(hiddenPlain.Out);
+        Assert.Equal("1", hiddenTable.Rows[0][0]);
+        Assert.Equal("Hidden", hiddenTable.Rows[0][1]);
+        Assert.Equal("Hidden target", hiddenTable.Rows[0][5]);
     }
 
     [Fact]
@@ -247,9 +247,9 @@ public sealed class CliTests : IDisposable
 
         var text = Run("search", "needle", "--source", file);
         Assert.Equal(0, text.Code);
-        var lines = text.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", lines[0]);
-        var firstRow = lines[1].Split('\t');
+        var table = ParseTable(text.Out);
+        Assert.Equal(["#", "State", "Date", "Time", "From", "Subject"], table.Header);
+        var firstRow = table.Rows[0];
         Assert.Equal("1", firstRow[0]);
         Assert.Equal("Read", firstRow[1]);
         Assert.Equal("Alice", firstRow[4]);
@@ -272,11 +272,12 @@ public sealed class CliTests : IDisposable
 
         var defaultRun = Run("list", "--source", file);
         Assert.Equal(0, defaultRun.Code);
-        var defaultLines = defaultRun.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(11, defaultLines.Length);
-        Assert.Equal("#\tState\tDate\tTime\tFrom\tSubject", defaultLines[0]);
-        Assert.Equal("Subject 12", defaultLines[1].Split('\t')[5]);
-        Assert.Equal("Subject 3", defaultLines[10].Split('\t')[5]);
+        Assert.Equal(11, defaultRun.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        var defaultTable = ParseTable(defaultRun.Out);
+        Assert.Equal(["#", "State", "Date", "Time", "From", "Subject"], defaultTable.Header);
+        Assert.Equal(10, defaultTable.Rows.Count);
+        Assert.Equal("Subject 12", defaultTable.Rows[0][5]);
+        Assert.Equal("Subject 3", defaultTable.Rows[9][5]);
         Assert.Contains("showing 10 of 12 messages", defaultRun.Err, StringComparison.Ordinal);
 
         var jsonDefault = ListJson(file);
@@ -312,11 +313,14 @@ public sealed class CliTests : IDisposable
         var run = Run("list", "--source", file, "--limit", "all");
 
         Assert.Equal(0, run.Code);
-        var rows = run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal("Advanced Intrusion Detection Environment", rows[1].Split('\t')[4]);
-        Assert.Equal("root", rows[2].Split('\t')[4]);
-        Assert.Equal("daemon", rows[3].Split('\t')[4]);
-        Assert.Equal("bob", rows[4].Split('\t')[4]);
+        var table = ParseTable(run.Out);
+        Assert.Equal("Advanced Intrusion Detection Environment", table.Rows[0][4]);
+        Assert.Equal("root", table.Rows[1][4]);
+        Assert.Equal("daemon", table.Rows[2][4]);
+        Assert.Equal("bob", table.Rows[3][4]);
+        var lines = run.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(table.ColumnPositions[4], lines[1].IndexOf(table.Rows[0][4], StringComparison.Ordinal));
+        Assert.Equal(table.ColumnPositions[4], lines[4].IndexOf(table.Rows[3][4], StringComparison.Ordinal));
     }
 
     [Fact]
@@ -536,6 +540,47 @@ public sealed class CliTests : IDisposable
             item.GetProperty("isHidden").GetBoolean(),
             item.GetProperty("isRead").GetBoolean()))];
     }
+
+    private static ParsedTable ParseTable(string output)
+    {
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.NotEmpty(lines);
+        var headerLine = lines[0];
+        var names = new[] { "State", "Date", "Time", "From", "Subject" };
+        var positions = new List<int> { 0 };
+        foreach (var name in names)
+        {
+            var position = headerLine.IndexOf(name, StringComparison.Ordinal);
+            Assert.True(position > 0, name);
+            positions.Add(position);
+        }
+
+        var widths = new int[positions.Count];
+        widths[0] = positions[1] - 2;
+        for (var index = 1; index < positions.Count - 1; index++)
+        {
+            widths[index] = positions[index + 1] - positions[index] - 2;
+        }
+
+        string[] Extract(string line)
+        {
+            var cells = new string[positions.Count];
+            cells[0] = line[..widths[0]].Trim();
+            for (var index = 1; index < positions.Count - 1; index++)
+            {
+                cells[index] = line.Substring(positions[index], widths[index]).Trim();
+            }
+
+            cells[^1] = line[positions[^1]..].TrimEnd();
+            return cells;
+        }
+
+        var header = Extract(headerLine);
+        var rows = lines.Skip(1).Select(Extract).ToList();
+        return new ParsedTable(header, rows, positions.ToArray());
+    }
+
+    private sealed record ParsedTable(string[] Header, List<string[]> Rows, int[] ColumnPositions);
 
     private MailState LoadState()
     {

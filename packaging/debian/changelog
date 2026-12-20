@@ -3,11 +3,11 @@ mailbell (0.3.0-1) unstable; urgency=medium
   * Add headless CLI subcommands on the same mailbell binary: sources, list,
     read, search, mark-unread, hide and restore, with --json, --no-state and
     --source; no arguments prints usage and --graphics opens the GUI.
-  * Number list and search results newest first in a tab-separated table
-    (#, State, Date, Time, sender name, Subject) limited to 10 rows by
-    default (--limit N or --limit all); read accepts a number, id prefix or
-    full id, marks read by default and stays read-only with --no-state;
-    mutating commands lock and merge owner-only state.
+  * Number list and search results newest first in a space-aligned table
+    (#, State, Date, Time, sender name, Subject) with computed column widths,
+    limited to 10 rows by default (--limit N or --limit all); read accepts a
+    number, id prefix or full id, marks read by default and stays read-only
+    with --no-state; mutating commands lock and merge owner-only state.
   * Scroll and virtualize long reader bodies; use the dark icon tile.
 
  -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Sun, 20 Dec 2026 12:00:00 +0000

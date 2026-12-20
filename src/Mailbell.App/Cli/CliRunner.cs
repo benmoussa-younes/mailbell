@@ -491,17 +491,53 @@ internal static class CliRunner
             return;
         }
 
-        output.WriteLine("#\tState\tDate\tTime\tFrom\tSubject");
-        foreach (var row in rows)
+        var table = rows.Select(static row =>
         {
             var message = row.Message;
             var date = message.Date?.ToLocalTime();
-            var state = message.IsDeleted ? "Hidden" : message.IsRead ? "Read" : "Unread";
-            output.WriteLine(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{row.Number}\t{state}\t{date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "Unknown"}\t{date?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "--:--"}\t{SenderName(message.From)}\t{SanitizeColumn(message.Subject)}"));
+            return new TableRow(
+                row.Number.ToString(CultureInfo.InvariantCulture),
+                message.IsDeleted ? "Hidden" : message.IsRead ? "Read" : "Unread",
+                date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "Unknown",
+                date?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "--:--",
+                SenderName(message.From),
+                SanitizeColumn(message.Subject));
+        }).ToList();
+        var numberWidth = Math.Max("#".Length, table.Max(static row => row.Number.Length));
+        var stateWidth = Math.Max("State".Length, table.Max(static row => row.State.Length));
+        var dateWidth = Math.Max("Date".Length, table.Max(static row => row.Date.Length));
+        var timeWidth = Math.Max("Time".Length, table.Max(static row => row.Time.Length));
+        var fromWidth = Math.Max("From".Length, table.Max(static row => row.From.Length));
+        output.WriteLine(string.Concat(
+            "#".PadLeft(numberWidth),
+            "  ",
+            "State".PadRight(stateWidth),
+            "  ",
+            "Date".PadRight(dateWidth),
+            "  ",
+            "Time".PadRight(timeWidth),
+            "  ",
+            "From".PadRight(fromWidth),
+            "  ",
+            "Subject"));
+        foreach (var row in table)
+        {
+            output.WriteLine(string.Concat(
+                row.Number.PadLeft(numberWidth),
+                "  ",
+                row.State.PadRight(stateWidth),
+                "  ",
+                row.Date.PadRight(dateWidth),
+                "  ",
+                row.Time.PadRight(timeWidth),
+                "  ",
+                row.From.PadRight(fromWidth),
+                "  ",
+                row.Subject));
         }
     }
+
+    private sealed record TableRow(string Number, string State, string Date, string Time, string From, string Subject);
 
     private static string SenderName(string from)
     {

@@ -56,9 +56,10 @@ the desktop viewer.
 - `mailbell restore <number|id>... [--unread] [--hidden|--all] [--source PATH] [--json]`
 - `mailbell --version`, `mailbell --help`, `mailbell --graphics`
 
-`list` and `search` print a tab-separated table
-`# State Date Time From Subject`, newest first, showing 10 rows by default
-(`--limit N` or `--limit all` shows more; a stderr note reports omitted rows).
+`list` and `search` print an aligned table
+`# State Date Time From Subject` with computed column widths, newest first,
+showing 10 rows by default (`--limit N` or `--limit all` shows more; a stderr
+note reports omitted rows).
 `State` is `Hidden`, `Read` or `Unread`; `From` is the sender display name
 without the address. `search` keeps the list numbers. `<number|id>` accepts a
 number from the list, a unique id prefix or the full id, and `--json` includes
