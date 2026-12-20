@@ -54,21 +54,22 @@ cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: mailbell
 Version: $version-1
 Architecture: amd64
-Maintainer: Younes Benmoussa <younes.benmoussa@bit-crafts.com>
+Maintainer: Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 Installed-Size: $installed_size
 Depends: libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext6, libxrandr2, libxi6, libxcursor1
 Section: net
 Priority: optional
 Homepage: https://github.com/benmoussa-younes/mailbell
-Description: desktop viewer for local system and home mbox mail
- Mail Bell is a lightweight desktop viewer for local mbox mail on Debian.
- It discovers system and home mailboxes, lists and searches messages, renders
- their text as plain text and remembers read and hidden state in an owner-only
- state file.
+Description: desktop and command-line reader for local mbox and Maildir mail
+ Mail Bell is a lightweight desktop viewer and headless command-line reader
+ for local mbox and Maildir mail on Debian. It discovers system and home
+ mailboxes, lists, searches and reads messages, shows them as plain text
+ and remembers read and hidden state in an owner-only state file.
  .
- The mbox is never locked or rewritten, the application runs unprivileged,
- never sends mail and never uses the network. New unread mail raises one
- session-bus notification per scan.
+ Mail files are never locked or rewritten, Maildir files are never moved or
+ renamed, the application runs unprivileged, never sends mail and never uses
+ the network. The CLI runs without a display; new unread mail raises one
+ session-bus notification per source after the first baseline scan.
 CONTROL
 
 find "$pkg" -type d -exec chmod 0755 {} +

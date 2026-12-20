@@ -154,6 +154,68 @@ public sealed class ViewTests
     }
 
     [Fact]
+    public async Task The_reader_scrolls_a_long_message_body_and_keeps_the_full_text()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_200, Height = 760 };
+            try
+            {
+                window.Show();
+                var body = string.Join(
+                    "\n",
+                    Enumerable.Range(1, 1_200).Select(index =>
+                        string.Create(
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            $"line {index} {new string('x', 100)}")));
+                view.ShowSnapshot(Snapshot(reader: new MailReaderModel(
+                    "first",
+                    "Long report",
+                    "root@example.test",
+                    "younes@example.test",
+                    "2026-01-01 10:00",
+                    body,
+                    [],
+                    false)));
+                Dispatcher.UIThread.RunJobs();
+                var scroll = view.Reader.BodyScrollViewer;
+
+                Assert.Equal(body, view.Reader.BodyText);
+                Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+                Assert.Equal(0, scroll.Offset.Y);
+                scroll.Offset = new Vector(0, scroll.Extent.Height);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(scroll.Offset.Y > 0);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task The_reader_resets_scroll_when_showing_another_message()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var reader = new ReaderPane();
+            var body = string.Join("\n", Enumerable.Range(1, 400).Select(static index => $"line {index}"));
+            var model = new MailReaderModel("id", "subject", "from", "to", "date", body, [], false);
+            reader.Show(model);
+            reader.BodyScrollViewer.Offset = new Vector(0, 200);
+
+            reader.Show(model with { Id = "second", Body = "short" });
+
+            Assert.Equal(0, reader.BodyScrollViewer.Offset.Y);
+            Assert.Equal("short", reader.BodyText);
+        });
+    }
+
+    [Fact]
     public async Task The_reader_constrains_the_reading_measure()
     {
         await HeadlessTestSession.RunAsync(() =>

@@ -1,21 +1,89 @@
-.TH MAILBELL 1 "2026-12-19" "Mail Bell 0.2.0" "User Commands"
+.TH MAILBELL 1 "2026-12-20" "Mail Bell 0.3.0" "User Commands"
 .SH NAME
 mailbell \- read local system and home mbox and Maildir mail on Debian
 .SH SYNOPSIS
 .B mailbell
+.br
+.B mailbell --graphics
+.br
+.B mailbell
+.I command
+[\fIoptions\fR]
 .SH DESCRIPTION
-Mail Bell is a lightweight desktop application that lists and reads local
-mail. It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox
-and ~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including
-Maildir++ dot folders), lists and searches messages, renders their text and
-remembers read state and hidden message ids in
-$XDG_STATE_HOME/benmoussa/mailbell/state.json.
+Mail Bell is a command-line reader and desktop viewer for local mail. With no
+arguments it prints usage; with a command it runs headless without a display;
+with \fB--graphics\fR it opens the desktop viewer.
+.PP
+It discovers mbox sources (/var/mail/<user>, ~/Mail/*, ~/mail/*, ~/mbox and
+~/Mailbox) and Maildir sources (~/Maildir and ~/.maildir, including Maildir++
+dot folders), lists and searches messages, renders their text and remembers
+read state and hidden message ids in
+$XDG_STATE_HOME/benmoussa/mailbell/state.json. Without an owned
+XDG_STATE_HOME the state resolves from the effective user's home, with root
+using /root.
 .PP
 mbox and Maildir files are opened read-only and no-follow. Mail Bell never
 sends mail, never uses the network and never modifies mail files; hiding a
-message is logical and reversible. New unread mail raises one session-bus
+message is logical and reversible. The desktop viewer raises one session-bus
 notification per source after the first baseline scan; notifications can be
 muted per source in Preferences.
+.SH COMMANDS
+.TP
+.B sources
+List discovered sources and their counts.
+.TP
+.B list
+List messages newest first, numbered from 1, as a space-aligned table with
+computed column widths for number, state (Hidden, Read or Unread), date, time,
+sender display name and subject; 10 rows are shown by default. Reads state but
+never writes it.
+.TP
+.B read \fInumber|id\fR
+Print one full message as plain text and mark it read. The selector accepts a
+list number, a unique id prefix or the full id. Without \fB--no-state\fR it
+writes the read flag to the owner-only state file.
+.TP
+.B search \fIterm\fR
+Search message metadata and bodies in the same table; results keep the list
+numbers and show 10 rows by default.
+.TP
+.B mark-unread \fInumber|id\fR...
+.TP
+.B hide \fInumber|id\fR...
+.TP
+.B restore \fInumber|id\fR...
+Update owner-only hidden or read state; concurrent writers lock and merge the
+state file.
+.SH OPTIONS
+.TP
+.B --graphics
+Open the desktop viewer.
+.TP
+.B --limit \fIN\fR, --limit all
+Show at most N rows (default 10) or all rows for list and search.
+.TP
+.B --source \fIPATH\fR
+Include another mbox file or Maildir directory; a missing, symbolic-link or
+non-regular source is refused.
+.TP
+.B --unread
+Limit list, search, read or state selection to unread messages.
+.TP
+.B --hidden, --all
+Include hidden messages in list, search, read or state selection.
+.TP
+.B --json
+Emit source-generated camelCase JSON, including message numbers and full ids.
+.TP
+.B --no-state
+Disable state loading and saving for read commands; \fBread\fR does not mark
+the message read.
+.TP
+.B --version, -V
+Print the version and exit.
+.TP
+.B --help, -h
+Print usage and exit.
 .SH FILES
 .TP
 .I $XDG_STATE_HOME/benmoussa/mailbell/state.json
@@ -24,6 +92,10 @@ Owner-only read, known and hidden message identifiers.
 .I $XDG_CONFIG_HOME/benmoussa/mailbell/preferences.json
 Owner-only notification preferences and muted source paths.
 .SH EXIT STATUS
-0 on success, 1 on a startup failure, 2 on an unexpected argument.
+0 on success, 1 on an operational error such as an unreadable or refused
+source, a state error or an unknown message, 2 on an unexpected command or
+argument.
+Warnings for skipped or truncated messages are written to standard error
+without failing the command.
 .SH AUTHOR
 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>

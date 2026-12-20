@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0] — 2026-12-20
+
+- Make `mailbell` CLI-first: `mailbell` with no arguments prints usage,
+  `mailbell --graphics` launches the desktop viewer, and the desktop entry
+  runs `mailbell --graphics`. CLI verbs: `sources`, `list`, `read`, `search`,
+  `mark-unread`, `hide`, `restore`, with `--json`, `--no-state`, `--source`,
+  `--unread`, `--hidden`/`--all`, `--version` and `--help`.
+- `list` and `search` show newest first numbered from 1 as a space-aligned
+  table with computed column widths (`#`, `State` Hidden/Read/Unread, `Date`,
+  `Time`, sender display name without address, `Subject`), showing 10 rows by
+  default with `--limit N` or `--limit all`; `read` and the mutating verbs
+  accept a number, unique id prefix or full id, and `search` keeps list
+  numbers. `read` prints the full message and marks it read by default (use
+  `--no-state` for a read-only run); `mark-unread`, `hide` and `restore` update
+  locked/merged owner-only state with concurrent desktop and CLI writers.
+- Add a scrollable reader with virtualized line chunks so long messages such
+  as AIDE reports display completely without laying out the whole body.
+- Resolve the state directory from the effective uid (root uses `/root`),
+  ignore `SUDO_USER`, and honor `XDG_STATE_HOME` only when owned by the
+  effective uid.
+- Raise the mbox source bound to 64 MiB with a bounded streaming scan and
+  indexed message reads; update `SECURITY.md` bounds.
+- Use the dark tile background for the Mail Bell icon.
+
 ## [0.2.0] — 2026-12-19
 
 - Add read-only Maildir support: `~/Maildir` and `~/.maildir` roots plus

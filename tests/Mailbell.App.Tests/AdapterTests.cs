@@ -184,6 +184,48 @@ public sealed class AdapterTests : IDisposable
     }
 
     [Fact]
+    public void The_state_store_refuses_to_overwrite_a_corrupt_or_wrong_mode_file()
+    {
+        var corruptDirectory = Path.Combine(_root, "corrupt-state");
+        Directory.CreateDirectory(corruptDirectory);
+        var corruptPath = Path.Combine(corruptDirectory, "state.json");
+        File.WriteAllText(corruptPath, "{not json");
+        File.SetUnixFileMode(corruptPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var corruptStore = new JsonMailStateStore(
+            corruptPath,
+            new HardenedAtomicFileWriterFactory(),
+            new LinuxFileSystemAdapter());
+
+        var saved = corruptStore.Save(new MailState { Initialized = true, KnownIds = ["abc"] });
+
+        Assert.False(saved.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.StateUnreadable, saved.Error.Code);
+        Assert.Equal("{not json", File.ReadAllText(corruptPath));
+
+        var modeDirectory = Path.Combine(_root, "mode-state");
+        Directory.CreateDirectory(modeDirectory);
+        var modePath = Path.Combine(modeDirectory, "state.json");
+        File.WriteAllText(modePath, "{\"initialized\":true,\"knownIds\":[],\"readIds\":[],\"deletedIds\":[]}");
+        File.SetUnixFileMode(
+            modePath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+        var modeStore = new JsonMailStateStore(
+            modePath,
+            new HardenedAtomicFileWriterFactory(),
+            new LinuxFileSystemAdapter());
+        var before = File.ReadAllBytes(modePath);
+
+        var refused = modeStore.Save(new MailState { Initialized = true, KnownIds = ["abc"] });
+
+        Assert.False(refused.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.StateUnreadable, refused.Error.Code);
+        Assert.Equal(before, File.ReadAllBytes(modePath));
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead,
+            File.GetUnixFileMode(modePath));
+    }
+
+    [Fact]
     public void The_state_store_refuses_a_symbolic_link()
     {
         var target = Path.Combine(_root, "target.json");

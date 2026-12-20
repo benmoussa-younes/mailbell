@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -54,6 +55,107 @@ public sealed class ViewPerformanceTests
                 view.MessageSelected += id => selectedId = id;
                 view.MessageList.SelectedIndex = 0;
                 Assert.Equal("id-0", selectedId);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task A_long_message_body_virtualizes_chunks_and_scrolls()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_200, Height = 760 };
+            try
+            {
+                window.Show();
+                var body = string.Join(
+                    "\n",
+                    Enumerable.Range(1, 20_000).Select(index =>
+                        string.Create(
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            $"line {index} {new string('x', 60)}")));
+                view.ShowSnapshot(Snapshot(
+                    [
+                        new MailMessageItem(
+                            "long",
+                            "System mail",
+                            "root@example.test",
+                            "Long report",
+                            "preview",
+                            "2026-01-01 10:00",
+                            false),
+                    ],
+                    reader: new MailReaderModel(
+                        "long",
+                        "Long report",
+                        "root@example.test",
+                        "younes@example.test",
+                        "2026-01-01 10:00",
+                        body,
+                        [],
+                        false)));
+                Dispatcher.UIThread.RunJobs();
+                var scroll = view.Reader.BodyScrollViewer;
+
+                Assert.Equal(body, view.Reader.BodyText);
+                Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+                scroll.Offset = new Vector(0, scroll.Extent.Height);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(scroll.Offset.Y > 0);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task A_long_single_line_body_keeps_every_chunk_bounded_and_virtualized()
+    {
+        await HeadlessTestSession.RunAsync(() =>
+        {
+            var view = new MailbellView();
+            var window = new Window { Content = view, Width = 1_200, Height = 760 };
+            try
+            {
+                window.Show();
+                var body = new string('x', 400_000);
+                view.ShowSnapshot(Snapshot(
+                    [
+                        new MailMessageItem(
+                            "long-line",
+                            "System mail",
+                            "root@example.test",
+                            "Long line",
+                            "preview",
+                            "2026-01-01 10:00",
+                            false),
+                    ],
+                    reader: new MailReaderModel(
+                        "long-line",
+                        "Long line",
+                        "root@example.test",
+                        "younes@example.test",
+                        "2026-01-01 10:00",
+                        body,
+                        [],
+                        false)));
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(body, view.Reader.BodyText);
+                Assert.True(view.Reader.BodyChunkCount >= 25);
+                Assert.InRange(view.Reader.MaxBodyChunkLength, 1, 16 * 1024);
+                Assert.InRange(view.Reader.RealizedBodyChunkCount, 1, 20);
+                var scroll = view.Reader.BodyScrollViewer;
+                Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
             }
             finally
             {
@@ -128,7 +230,9 @@ public sealed class ViewPerformanceTests
         });
     }
 
-    private static MailboxViewSnapshot Snapshot(IReadOnlyList<MailMessageItem> messages) =>
+    private static MailboxViewSnapshot Snapshot(
+        IReadOnlyList<MailMessageItem> messages,
+        MailReaderModel? reader = null) =>
         new(
             [
                 new MailSourceItem(null, "All mail", "2 messages", 2, 2, true, false, null),
@@ -142,5 +246,5 @@ public sealed class ViewPerformanceTests
             2,
             "Last scan 12:00:00",
             null,
-            null);
+            reader);
 }

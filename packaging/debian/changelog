@@ -1,3 +1,22 @@
+mailbell (0.3.0-1) unstable; urgency=medium
+
+  * Add headless CLI subcommands on the same mailbell binary: sources, list,
+    read, search, mark-unread, hide and restore, with --json, --no-state and
+    --source; no arguments prints usage and --graphics opens the GUI.
+  * Number list and search results newest first in a space-aligned table
+    (#, State, Date, Time, sender name, Subject) with computed column widths,
+    limited to 10 rows by default (--limit N or --limit all); read accepts a
+    number, id prefix or full id, marks read by default and stays read-only
+    with --no-state; mutating commands lock and merge owner-only state.
+  * Resolve the state directory from the effective uid (root uses /root),
+    ignore SUDO_USER and honor XDG_STATE_HOME only when owned by the
+    effective uid.
+  * Raise the mbox source bound to 64 MiB with bounded streaming scans and
+    indexed reads; refuse a symlinked Maildir root passed to --source.
+  * Scroll and virtualize long reader bodies; use the dark icon tile.
+
+ -- Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>  Sun, 20 Dec 2026 12:00:00 +0000
+
 mailbell (0.2.0-1) unstable; urgency=medium
 
   * Add read-only Maildir support (~/Maildir and ~/.maildir with Maildir++
@@ -7,7 +26,7 @@ mailbell (0.2.0-1) unstable; urgency=medium
   * Security and correctness: owner-only bounded preferences/state, notification
     sanitizing and D-Bus lifecycle, parser budgets, truncation/state fixes.
 
- -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Sat, 19 Dec 2026 12:00:00 +0000
+ -- Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>  Sat, 19 Dec 2026 12:00:00 +0000
 
 mailbell (0.1.0-1) unstable; urgency=medium
 
@@ -18,4 +37,4 @@ mailbell (0.1.0-1) unstable; urgency=medium
   * Multi-select message list, full-text search, insert/rotation watch,
     preferences and About dialog; deb package with desktop entry and icon.
 
- -- Younes Benmoussa <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 14:00:00 +0000
+ -- Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>  Thu, 17 Dec 2026 14:00:00 +0000

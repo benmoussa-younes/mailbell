@@ -6,6 +6,7 @@ using Core.Platform;
 using Core.Platform.Linux;
 using Core.UI.Hosting;
 using Mailbell.App.Adapters;
+using Mailbell.App.Cli;
 
 namespace Mailbell.App;
 
@@ -51,12 +52,28 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length > 0)
+        if (args.Length == 0)
         {
-            Console.Error.WriteLine("mailbell: this application takes no command-line options.");
+            Console.Out.WriteLine(CliParser.Usage);
+            return 0;
+        }
+
+        if (args.Length == 1 && string.Equals(args[0], "--graphics", StringComparison.Ordinal))
+        {
+            return RunGraphics();
+        }
+
+        if (string.Equals(args[0], "--graphics", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("mailbell: --graphics takes no other argument.");
             return 2;
         }
 
+        return CliRunner.Run(args, Console.Out, Console.Error);
+    }
+
+    private static int RunGraphics()
+    {
         if (!StateDirectoryGuard.Ensure(StateDirectoryGuard.StateDirectory(), out var directoryError))
         {
             Console.Error.WriteLine(string.Concat("mailbell: ", directoryError?.Message));

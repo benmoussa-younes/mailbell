@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.Text;
+using Core.Results;
 using Mailbell.Core.Mbox;
+using Mailbell.Core.Model;
 
 namespace Mailbell.Core.Tests;
 
@@ -95,5 +97,81 @@ public sealed class MboxReaderTests
             "body\r\n"));
 
         Assert.Equal(2, MboxReader.Split(data).Count);
+    }
+
+    [Fact]
+    public void Stream_tail_matches_in_memory_tail_across_chunk_boundaries()
+    {
+        var samples = new[]
+        {
+            string.Empty,
+            "Subject: one\n\nbody\n",
+            string.Concat(
+                "From a@example.test Mon Jan  1 00:00:00 2026\n",
+                "Subject: one\n\nbody one\n\n",
+                "From b@example.test Tue Jan  2 00:00:00 2026\n",
+                "Subject: two\n\nbody two\n"),
+            string.Concat(
+                "From a@example.test Mon Jan  1 00:00:00 2026\r\n",
+                "Subject: one\r\n\r\nbody\r\n\r\n",
+                "From b@example.test Tue Jan  2 00:00:00 2026\r\n",
+                "Subject: two\r\n\r\nbody\r\n",
+                "From c@example.test Wed Jan  3 00:00:00 2026\r\n",
+                "Subject: three\r\n\r\nbody\r\n"),
+        };
+
+        foreach (var sample in samples)
+        {
+            var data = Encoding.UTF8.GetBytes(sample);
+            foreach (var maxMessages in new[] { 1, 2, 5 })
+            {
+                var expected = MboxReader.Tail(data, maxMessages, out var expectedTotal);
+                foreach (var chunk in new[] { 1, 2, 3, 5, 7, 16, 64, 1024 })
+                {
+                    var result = MboxReader.TailStream(
+                        data.Length,
+                        data.Length,
+                        maxMessages,
+                        chunk,
+                        (offset, length) => Result<byte[]>.Success(data.AsSpan((int)offset, length).ToArray()),
+                        out var total);
+
+                    Assert.True(result.IsSuccess);
+                    Assert.Equal(expectedTotal, total);
+                    Assert.Equal(expected.Count, result.Value.Count);
+                    for (var index = 0; index < expected.Count; index++)
+                    {
+                        Assert.Equal(expected[index].Index, result.Value[index].Index);
+                        Assert.Equal(expected[index].Offset, result.Value[index].Offset);
+                        Assert.Equal(expected[index].Length, result.Value[index].Length);
+                        Assert.Equal(expected[index].EnvelopeLine, result.Value[index].EnvelopeLine);
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Stream_tail_refuses_a_source_above_the_bound_and_propagates_slice_errors()
+    {
+        var oversized = MboxReader.TailStream(
+            100,
+            50,
+            10,
+            8,
+            (_, _) => Result<byte[]>.Success(new byte[8]),
+            out _);
+        Assert.False(oversized.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.SourceTooLarge, oversized.Error.Code);
+
+        var failed = MboxReader.TailStream(
+            10,
+            100,
+            10,
+            4,
+            (_, _) => Result<byte[]>.Failure(new CoreError(MailboxErrorCodes.SourceUnreadable, "changed")),
+            out _);
+        Assert.False(failed.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.SourceUnreadable, failed.Error.Code);
     }
 }
