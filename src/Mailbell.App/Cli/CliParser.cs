@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Core.Results;
+using Mailbell.Core.State;
+
+namespace Mailbell.App.Cli;
+
+internal static class CliParser
+{
+    internal const string Usage = """
+        usage: mailbell [--version | --help]
+               mailbell sources [--source PATH] [--json] [--no-state]
+               mailbell list [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
+               mailbell read <id> [--source PATH] [--json] [--no-state]
+               mailbell search <term> [--unread] [--hidden | --all] [--source PATH] [--json] [--no-state]
+               mailbell mark-read <id>... [--json]
+               mailbell mark-unread <id>... [--json]
+               mailbell hide <id>... [--json]
+               mailbell restore <id>... [--json]
+        """;
+
+    internal static Result<CliCommand> Parse(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        if (args.Count == 0)
+        {
+            return UsageError("a command is required.");
+        }
+
+        var first = args[0];
+        if (first is "--version" or "-V")
+        {
+            return args.Count == 1
+                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Version, false, false, false, false, null, []))
+                : UsageError("--version takes no other argument.");
+        }
+
+        if (first is "--help" or "-h")
+        {
+            return args.Count == 1
+                ? Result<CliCommand>.Success(new CliCommand(CliVerb.Help, false, false, false, false, null, []))
+                : UsageError("--help takes no other argument.");
+        }
+
+        if (!TryParseVerb(first, out var verb))
+        {
+            return UsageError(string.Concat("unknown command '", first, "'."));
+        }
+
+        var json = false;
+        var noState = false;
+        var unread = false;
+        var includeHidden = false;
+        string? sourcePath = null;
+        var arguments = new List<string>();
+
+        for (var index = 1; index < args.Count; index++)
+        {
+            var token = args[index];
+            if (token == "--json")
+            {
+                json = true;
+            }
+            else if (token == "--no-state")
+            {
+                noState = true;
+            }
+            else if (token == "--unread")
+            {
+                if (!IsSearchVerb(verb))
+                {
+                    return UsageError("--unread is only valid for list and search.");
+                }
+
+                unread = true;
+            }
+            else if (token is "--hidden" or "--all")
+            {
+                if (!IsSearchVerb(verb))
+                {
+                    return UsageError("--hidden and --all are only valid for list and search.");
+                }
+
+                includeHidden = true;
+            }
+            else if (token == "--source")
+            {
+                if (!IsReadVerb(verb))
+                {
+                    return UsageError("--source is only valid for read commands.");
+                }
+
+                if (sourcePath is not null)
+                {
+                    return UsageError("--source may be given only once.");
+                }
+
+                if (index + 1 >= args.Count || string.IsNullOrWhiteSpace(args[index + 1]))
+                {
+                    return UsageError("--source needs a path.");
+                }
+
+                sourcePath = args[++index];
+            }
+            else if (token.StartsWith('-'))
+            {
+                return UsageError(string.Concat("unknown option '", token, "'."));
+            }
+            else
+            {
+                arguments.Add(token);
+            }
+        }
+
+        if (noState && IsMutatingVerb(verb))
+        {
+            return UsageError("--no-state cannot be used with a mutating command.");
+        }
+
+        var validation = ValidateArguments(verb, arguments);
+        if (validation is { } failure)
+        {
+            return failure;
+        }
+
+        return Result<CliCommand>.Success(
+            new CliCommand(verb, json, noState, unread, includeHidden, sourcePath, arguments));
+    }
+
+    internal static string VerbName(CliVerb verb) => verb switch
+    {
+        CliVerb.MarkRead => "mark-read",
+        CliVerb.MarkUnread => "mark-unread",
+        CliVerb.Hide => "hide",
+        CliVerb.Restore => "restore",
+        CliVerb.Sources => "sources",
+        CliVerb.List => "list",
+        CliVerb.Read => "read",
+        CliVerb.Search => "search",
+        CliVerb.Version => "--version",
+        CliVerb.Help => "--help",
+        _ => string.Empty,
+    };
+
+    private static Result<CliCommand>? ValidateArguments(CliVerb verb, List<string> arguments)
+    {
+        switch (verb)
+        {
+            case CliVerb.Sources:
+            case CliVerb.List:
+                return arguments.Count == 0 ? null : UsageError("unexpected argument.");
+            case CliVerb.Read:
+                if (arguments.Count != 1 || !IsValidId(arguments[0]))
+                {
+                    return UsageError("read needs one message id.");
+                }
+
+                return null;
+            case CliVerb.Search:
+                if (arguments.Count != 1 || string.IsNullOrWhiteSpace(arguments[0]))
+                {
+                    return UsageError("search needs one term.");
+                }
+
+                return null;
+            default:
+                if (IsMutatingVerb(verb))
+                {
+                    if (arguments.Count == 0)
+                    {
+                        return UsageError("the command needs at least one message id.");
+                    }
+
+                    foreach (var id in arguments)
+                    {
+                        if (!IsValidId(id))
+                        {
+                            return UsageError("the message id is invalid.");
+                        }
+                    }
+                }
+
+                return null;
+        }
+    }
+
+    private static bool IsValidId(string id) =>
+        !string.IsNullOrWhiteSpace(id) && id.Length <= MailState.MaxIdLength;
+
+    private static bool IsReadVerb(CliVerb verb) =>
+        verb is CliVerb.Sources or CliVerb.List or CliVerb.Read or CliVerb.Search;
+
+    private static bool IsSearchVerb(CliVerb verb) => verb is CliVerb.List or CliVerb.Search;
+
+    private static bool IsMutatingVerb(CliVerb verb) =>
+        verb is CliVerb.MarkRead or CliVerb.MarkUnread or CliVerb.Hide or CliVerb.Restore;
+
+    private static bool TryParseVerb(string value, out CliVerb verb)
+    {
+        switch (value)
+        {
+            case "sources":
+                verb = CliVerb.Sources;
+                return true;
+            case "list":
+                verb = CliVerb.List;
+                return true;
+            case "read":
+                verb = CliVerb.Read;
+                return true;
+            case "search":
+                verb = CliVerb.Search;
+                return true;
+            case "mark-read":
+                verb = CliVerb.MarkRead;
+                return true;
+            case "mark-unread":
+                verb = CliVerb.MarkUnread;
+                return true;
+            case "hide":
+                verb = CliVerb.Hide;
+                return true;
+            case "restore":
+                verb = CliVerb.Restore;
+                return true;
+            default:
+                verb = default;
+                return false;
+        }
+    }
+
+    private static Result<CliCommand> UsageError(string message) =>
+        Result<CliCommand>.Failure(new CoreError(CliErrorCodes.Usage, message));
+}

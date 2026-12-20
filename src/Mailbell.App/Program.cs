@@ -6,6 +6,7 @@ using Core.Platform;
 using Core.Platform.Linux;
 using Core.UI.Hosting;
 using Mailbell.App.Adapters;
+using Mailbell.App.Cli;
 
 namespace Mailbell.App;
 
@@ -53,8 +54,7 @@ internal static class Program
     {
         if (args.Length > 0)
         {
-            Console.Error.WriteLine("mailbell: this application takes no command-line options.");
-            return 2;
+            return CliRunner.Run(args, Console.Out, Console.Error);
         }
 
         if (!StateDirectoryGuard.Ensure(StateDirectoryGuard.StateDirectory(), out var directoryError))
