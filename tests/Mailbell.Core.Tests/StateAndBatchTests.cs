@@ -134,6 +134,27 @@ public sealed class StateAndBatchTests
     }
 
     [Fact]
+    public void Mutations_fail_when_the_state_cannot_be_loaded()
+    {
+        var files = new FakeMailboxFileSystem();
+        files.SetFile("/var/mail/test", Samples.Message("root@example.test", "one", "body"));
+        var store = new MemoryStateStore { FailLoad = true };
+        var service = new MailboxService(files, store);
+
+        var marked = service.MarkRead("abc", true);
+        Assert.False(marked.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.StateUnreadable, marked.Error.Code);
+        var deleted = service.Delete("abc");
+        Assert.False(deleted.IsSuccess);
+        Assert.Equal(MailboxErrorCodes.StateUnreadable, deleted.Error.Code);
+        Assert.Equal(0, store.Saves);
+
+        Assert.True(service.Scan([new MailboxSource("System mail", "/var/mail/test")]).IsSuccess);
+        Assert.False(service.MarkRead("abc", true).IsSuccess);
+        Assert.Equal(0, store.Saves);
+    }
+
+    [Fact]
     public void Batch_mark_read_rolls_back_when_the_state_cannot_be_saved()
     {
         var files = new FakeMailboxFileSystem();

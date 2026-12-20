@@ -81,10 +81,12 @@ internal sealed class JsonMailStateStore : IMailboxStateStore
 
             using var lockStream = AcquireLock();
             var current = ReadState();
-            var merged = MailStateMerge.Merge(
-                _snapshot,
-                state,
-                current.IsSuccess ? current.Value : new MailState());
+            if (!current.IsSuccess)
+            {
+                return Result<bool>.Failure(current.Error);
+            }
+
+            var merged = MailStateMerge.Merge(_snapshot, state, current.Value);
             if (!merged.HasValidLists())
             {
                 return Result<bool>.Failure(new CoreError(

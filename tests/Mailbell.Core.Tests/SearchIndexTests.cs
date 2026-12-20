@@ -11,7 +11,7 @@ namespace Mailbell.Core.Tests;
 public sealed class SearchIndexTests
 {
     [Fact]
-    public void Body_search_reads_each_source_once()
+    public void Body_search_reads_candidates_through_indexed_slices()
     {
         var files = new FakeMailboxFileSystem();
         files.SetFile("/var/mail/a", string.Concat(
@@ -41,11 +41,12 @@ public sealed class SearchIndexTests
 
         Assert.True(result.TryGetValue(out var matches));
         Assert.Single(matches);
-        Assert.Equal(3, files.ReadCalls);
+        Assert.Equal(5, files.ReadCalls);
+        Assert.Equal(5, files.SliceCalls);
         Assert.Equal(3, files.ReadPaths.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(
             ["/var/mail/a", "/var/mail/b", "/var/mail/c"],
-            files.ReadPaths.OrderBy(static path => path, StringComparer.Ordinal));
+            files.ReadPaths.Distinct(StringComparer.Ordinal).OrderBy(static path => path, StringComparer.Ordinal));
     }
 
 

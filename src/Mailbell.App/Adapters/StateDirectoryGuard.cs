@@ -10,13 +10,30 @@ namespace Mailbell.App.Adapters;
 
 internal static class StateDirectoryGuard
 {
-    private const int PasswdHomeOffset = 32;
+    private const int RangeError = 34;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PasswdEntry
+    {
+        public IntPtr Name;
+        public IntPtr Password;
+        public uint UserId;
+        public uint GroupId;
+        public IntPtr Gecos;
+        public IntPtr Directory;
+        public IntPtr Shell;
+    }
 
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEuid();
 
-    [DllImport("libc", EntryPoint = "getpwuid")]
-    private static extern IntPtr GetPwUid(uint uid);
+    [DllImport("libc", EntryPoint = "getpwuid_r", SetLastError = true)]
+    private static extern int GetPwUid(
+        uint uid,
+        ref PasswdEntry entry,
+        IntPtr buffer,
+        nuint bufferLength,
+        out IntPtr result);
 
     internal static uint CurrentUserId => GetEuid();
 
@@ -36,13 +53,35 @@ internal static class StateDirectoryGuard
 
     internal static string EffectiveHome(uint uid)
     {
-        var entry = GetPwUid(uid);
-        if (entry != IntPtr.Zero)
+        var bufferSize = 16 * 1024;
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            var directory = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(entry, PasswdHomeOffset));
-            if (!string.IsNullOrWhiteSpace(directory))
+            var buffer = Marshal.AllocHGlobal(bufferSize);
+            try
             {
-                return directory;
+                var entry = default(PasswdEntry);
+                var code = GetPwUid(uid, ref entry, buffer, (nuint)bufferSize, out var result);
+                if (code == 0 && result != IntPtr.Zero)
+                {
+                    var directory = Marshal.PtrToStringUTF8(entry.Directory);
+                    if (!string.IsNullOrWhiteSpace(directory))
+                    {
+                        return directory;
+                    }
+
+                    break;
+                }
+
+                if (code != RangeError && Marshal.GetLastWin32Error() != RangeError)
+                {
+                    break;
+                }
+
+                bufferSize *= 4;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
             }
         }
 

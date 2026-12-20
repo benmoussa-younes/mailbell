@@ -37,6 +37,8 @@ public sealed class MailboxService
     private HashSet<string>? _read;
     private HashSet<string>? _deleted;
     private string? _stateWarning;
+    private bool _stateLoadFailed;
+    private string? _stateLoadFailure;
     private MailboxScan? _lastScan;
     private string[] _lastSourceKeys = [];
     private MailboxFileStatus[] _lastStatuses = [];
@@ -362,7 +364,7 @@ public sealed class MailboxService
             }
         }
 
-        if (stateMutated)
+        if (stateMutated && !_stateLoadFailed)
         {
             var saved = SaveState();
             if (saved.TryGetError(out var saveError))
@@ -1028,75 +1030,16 @@ public sealed class MailboxService
         lock (_gate)
         {
             if (_index.TryGetValue(messageId, out var location) &&
-                string.Equals(location.SourcePath, sourcePath, StringComparison.Ordinal) &&
-                location.Kind == MailboxSourceKind.Maildir &&
-                location.EntryPath is not null)
+                string.Equals(location.SourcePath, sourcePath, StringComparison.Ordinal))
             {
-                var readEntry = _fileSystem.ReadAllBytes(location.EntryPath, MaxMessageBytes);
-                if (readEntry.TryGetValue(out var bytes))
+                var indexed = MatchIndexedMessage(sourcePath, messageId, term, CancellationToken.None);
+                if (indexed.HasValue)
                 {
-                    var raw = new RawMessage(location.Index, 0, bytes.Length, string.Empty);
-                    var parsed = MboxMessageParser.TryParse(sourcePath, raw, bytes);
-                    if (parsed.TryGetValue(out var message) &&
-                        string.Equals(
-                            MessageIdentity.ComputeMaildir(
-                                sourcePath,
-                                location.UniqueName!,
-                                message.MessageIdHeader,
-                                message.From,
-                                message.To,
-                                message.Subject,
-                                message.DateText,
-                                message.Body,
-                                location.Occurrence),
-                            messageId,
-                            StringComparison.Ordinal))
-                    {
-                        return message.Body.Contains(term, StringComparison.OrdinalIgnoreCase);
-                    }
+                    return indexed.Value;
                 }
             }
 
-            var read = _fileSystem.ReadAllBytes(sourcePath, MaxSourceBytes);
-            if (!read.TryGetValue(out var data))
-            {
-                return false;
-            }
-
-            var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var raw in MboxReader.Tail(data, MaxMessagesPerSource, out _))
-            {
-                if (raw.Length > MaxMessageBytes)
-                {
-                    continue;
-                }
-
-                var parsed = MboxMessageParser.TryParse(sourcePath, raw, data.AsSpan(raw.Offset, raw.Length));
-                if (!parsed.TryGetValue(out var message))
-                {
-                    continue;
-                }
-
-                var occurrence = occurrences.GetValueOrDefault(message.MessageId);
-                occurrences[message.MessageId] = occurrence + 1;
-                var candidateId = occurrence == 0
-                    ? message.MessageId
-                    : MessageIdentity.ComputeParsed(
-                        sourcePath,
-                        message.MessageIdHeader,
-                        message.From,
-                        message.To,
-                        message.Subject,
-                        message.DateText,
-                        message.Body,
-                        occurrence);
-                if (string.Equals(candidateId, messageId, StringComparison.Ordinal))
-                {
-                    return message.Body.Contains(term, StringComparison.OrdinalIgnoreCase);
-                }
-            }
-
-            return false;
+            return SearchMboxStreamForMessage(sourcePath, messageId, term, CancellationToken.None);
         }
     }
 
@@ -1178,51 +1121,173 @@ public sealed class MailboxService
                     continue;
                 }
 
-                var readSource = _fileSystem.ReadAllBytes(sourcePath, MaxSourceBytes);
-                if (!readSource.TryGetValue(out var data))
-                {
-                    continue;
-                }
-
-                var candidateIds = new HashSet<string>(group.Select(static candidate => candidate.Id), StringComparer.Ordinal);
-                var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var raw in MboxReader.Tail(data, MaxMessagesPerSource, out _))
+                foreach (var candidate in group)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (raw.Length > MaxMessageBytes)
+                    var indexed = MatchIndexedMessage(sourcePath, candidate.Id, term, cancellationToken);
+                    if (indexed.HasValue)
                     {
+                        if (indexed.Value)
+                        {
+                            matches.Add(candidate.Id);
+                        }
+
                         continue;
                     }
 
-                    var parsed = MboxMessageParser.TryParse(sourcePath, raw, data.AsSpan(raw.Offset, raw.Length));
-                    if (!parsed.TryGetValue(out var message))
+                    if (SearchMboxStreamForMessage(sourcePath, candidate.Id, term, cancellationToken))
                     {
-                        continue;
-                    }
-
-                    var occurrence = occurrences.GetValueOrDefault(message.MessageId);
-                    occurrences[message.MessageId] = occurrence + 1;
-                    var id = occurrence == 0
-                        ? message.MessageId
-                        : MessageIdentity.ComputeParsed(
-                            sourcePath,
-                            message.MessageIdHeader,
-                            message.From,
-                            message.To,
-                            message.Subject,
-                            message.DateText,
-                            message.Body,
-                            occurrence);
-                    if (candidateIds.Contains(id) &&
-                        message.Body.Contains(term, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matches.Add(id);
+                        matches.Add(candidate.Id);
                     }
                 }
             }
 
             return Result<IReadOnlyList<string>>.Success(matches);
         }
+    }
+
+    private bool? MatchIndexedMessage(
+        string sourcePath,
+        string messageId,
+        string term,
+        CancellationToken cancellationToken)
+    {
+        if (!_index.TryGetValue(messageId, out var location) ||
+            !string.Equals(location.SourcePath, sourcePath, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (location.Kind == MailboxSourceKind.Maildir)
+        {
+            if (location.EntryPath is null)
+            {
+                return null;
+            }
+
+            var readEntry = _fileSystem.ReadAllBytes(location.EntryPath, MaxMessageBytes);
+            if (!readEntry.TryGetValue(out var bytes))
+            {
+                return null;
+            }
+
+            var raw = new RawMessage(location.Index, 0, bytes.Length, string.Empty);
+            var parsed = MboxMessageParser.TryParse(sourcePath, raw, bytes);
+            if (!parsed.TryGetValue(out var message))
+            {
+                return null;
+            }
+
+            var candidateId = MessageIdentity.ComputeMaildir(
+                sourcePath,
+                location.UniqueName!,
+                message.MessageIdHeader,
+                message.From,
+                message.To,
+                message.Subject,
+                message.DateText,
+                message.Body,
+                location.Occurrence);
+            return string.Equals(candidateId, messageId, StringComparison.Ordinal)
+                ? message.Body.Contains(term, StringComparison.OrdinalIgnoreCase)
+                : null;
+        }
+
+        var slice = _fileSystem.ReadSlice(location.SourcePath, location.Offset, location.Length, MaxSourceBytes);
+        if (!slice.TryGetValue(out var content))
+        {
+            return null;
+        }
+
+        var mboxRaw = new RawMessage(location.Index, 0, content.Length, location.EnvelopeLine);
+        var parsedMbox = MboxMessageParser.TryParse(sourcePath, mboxRaw, content);
+        if (!parsedMbox.TryGetValue(out var mboxMessage))
+        {
+            return null;
+        }
+
+        var mboxId = MessageIdentity.ComputeParsed(
+            location.SourcePath,
+            mboxMessage.MessageIdHeader,
+            mboxMessage.From,
+            mboxMessage.To,
+            mboxMessage.Subject,
+            mboxMessage.DateText,
+            mboxMessage.Body,
+            location.Occurrence);
+        return string.Equals(mboxId, messageId, StringComparison.Ordinal)
+            ? mboxMessage.Body.Contains(term, StringComparison.OrdinalIgnoreCase)
+            : null;
+    }
+
+    private bool SearchMboxStreamForMessage(
+        string sourcePath,
+        string messageId,
+        string term,
+        CancellationToken cancellationToken)
+    {
+        var status = StatusOrDefault(sourcePath);
+        if (status.Kind != MailboxEntryKind.RegularFile ||
+            status.Size == 0 ||
+            status.Size > MaxSourceBytes)
+        {
+            return false;
+        }
+
+        var streamed = MboxReader.TailStream(
+            status.Size,
+            MaxSourceBytes,
+            MaxMessagesPerSource,
+            StreamingChunkBytes,
+            (offset, length) => _fileSystem.ReadSlice(sourcePath, offset, length, MaxSourceBytes),
+            out _);
+        if (streamed.IsFailure)
+        {
+            return false;
+        }
+
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var raw in streamed.Value)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (raw.Length > MaxMessageBytes)
+            {
+                continue;
+            }
+
+            var slice = _fileSystem.ReadSlice(sourcePath, raw.Offset, raw.Length, MaxSourceBytes);
+            if (!slice.TryGetValue(out var content))
+            {
+                return false;
+            }
+
+            var parsed = MboxMessageParser.TryParse(sourcePath, raw, content);
+            if (!parsed.TryGetValue(out var message))
+            {
+                continue;
+            }
+
+            var occurrence = occurrences.GetValueOrDefault(message.MessageId);
+            occurrences[message.MessageId] = occurrence + 1;
+            var candidateId = occurrence == 0
+                ? message.MessageId
+                : MessageIdentity.ComputeParsed(
+                    sourcePath,
+                    message.MessageIdHeader,
+                    message.From,
+                    message.To,
+                    message.Subject,
+                    message.DateText,
+                    message.Body,
+                    occurrence);
+            if (string.Equals(candidateId, messageId, StringComparison.Ordinal))
+            {
+                return message.Body.Contains(term, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return false;
     }
 
     private MailboxSourceKind ResolveKind(string sourcePath)
@@ -1256,6 +1321,13 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
+            if (_stateLoadFailed)
+            {
+                return Result<int>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnreadable,
+                    _stateLoadFailure!));
+            }
+
             var admitted = new List<string>();
             var addedRead = new List<string>();
             foreach (var messageId in messageIds)
@@ -1313,6 +1385,13 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
+            if (_stateLoadFailed)
+            {
+                return Result<int>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnreadable,
+                    _stateLoadFailure!));
+            }
+
             var admitted = new List<string>();
             var removed = new List<string>();
             foreach (var messageId in messageIds)
@@ -1392,6 +1471,13 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
+            if (_stateLoadFailed)
+            {
+                return Result<int>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnreadable,
+                    _stateLoadFailure!));
+            }
+
             var admitted = new List<string>();
             var deleted = new List<string>();
             foreach (var messageId in messageIds)
@@ -1449,6 +1535,13 @@ public sealed class MailboxService
         lock (_gate)
         {
             EnsureState();
+            if (_stateLoadFailed)
+            {
+                return Result<int>.Failure(new CoreError(
+                    MailboxErrorCodes.StateUnreadable,
+                    _stateLoadFailure!));
+            }
+
             var restored = new List<string>();
             foreach (var messageId in messageIds)
             {
@@ -1521,9 +1614,11 @@ public sealed class MailboxService
         }
         else
         {
-            _stateWarning = string.Concat(
+            _stateLoadFailed = true;
+            _stateLoadFailure = string.Concat(
                 "The previous state could not be read: ",
                 loaded.TryGetError(out var loadError) ? loadError.Message : "The state file could not be parsed.");
+            _stateWarning = _stateLoadFailure;
             _state = new MailState();
         }
 

@@ -220,6 +220,50 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void No_state_disables_state_creation_for_every_read_verb()
+    {
+        var file = WriteMbox("nostate.mbox", Message("No state", "needle body"));
+        var id = Assert.Single(ListJson(file)).Id;
+        Assert.False(Directory.Exists(_state));
+
+        Assert.Equal(0, Run("sources", "--no-state", "--source", file).Code);
+        Assert.Equal(0, Run("list", "--no-state", "--source", file).Code);
+        Assert.Equal(0, Run("search", "needle", "--no-state", "--source", file).Code);
+        Assert.Equal(0, Run("read", id, "--no-state", "--source", file).Code);
+        Assert.False(Directory.Exists(_state));
+    }
+
+    [Fact]
+    public void A_corrupt_or_foreign_owned_state_blocks_mutations_without_overwriting()
+    {
+        var file = WriteMbox("badstate.mbox", Message("State error", "body"));
+        var id = Assert.Single(ListJson(file)).Id;
+        Directory.CreateDirectory(_state);
+        var statePath = Path.Combine(_state, "state.json");
+
+        File.WriteAllText(statePath, "{not json");
+        File.SetUnixFileMode(statePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var corruptBefore = File.ReadAllBytes(statePath);
+        var corrupt = Run("mark-read", id);
+        Assert.Equal(1, corrupt.Code);
+        Assert.NotEqual(string.Empty, corrupt.Err);
+        Assert.Equal(corruptBefore, File.ReadAllBytes(statePath));
+
+        File.WriteAllText(statePath, "{\"initialized\":true,\"knownIds\":[],\"readIds\":[],\"deletedIds\":[]}");
+        File.SetUnixFileMode(
+            statePath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+        var modeBefore = File.ReadAllBytes(statePath);
+        var mode = Run("hide", id);
+        Assert.Equal(1, mode.Code);
+        Assert.NotEqual(string.Empty, mode.Err);
+        Assert.Equal(modeBefore, File.ReadAllBytes(statePath));
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead,
+            File.GetUnixFileMode(statePath));
+    }
+
+    [Fact]
     public void Missing_symlink_and_directory_sources_are_refused_exit_one()
     {
         var missing = Path.Combine(_root, "missing.mbox");

@@ -38,6 +38,29 @@ public sealed class LargeSourceTests
     }
 
     [Fact]
+    public void Body_search_on_a_large_source_uses_bounded_slices_not_a_full_read()
+    {
+        var blockBytes = System.Text.Encoding.UTF8.GetBytes(BuildBlock());
+        var repeats = (32 * 1024 * 1024 / blockBytes.Length) + 1;
+        var files = new SyntheticLargeFileSystem(blockBytes, (long)blockBytes.Length * repeats);
+        var service = new MailboxService(files, new MemoryStateStore());
+        var sources = new[] { new MailboxSource("Large", "/var/mail/large") };
+        var scan = service.Scan(sources);
+        Assert.True(scan.TryGetValue(out var snapshot));
+        var candidates = snapshot.Messages
+            .Take(3)
+            .Select(static message => new MailboxMessageCandidate(message.SourcePath, message.Id))
+            .ToArray();
+
+        var matches = service.FindBodyMatches("xxxx", candidates);
+
+        Assert.True(matches.TryGetValue(out var found));
+        Assert.Equal(candidates.Length, found.Count);
+        Assert.Equal(0, files.FullReads);
+        Assert.True(files.SliceCalls > 0);
+    }
+
+    [Fact]
     public void A_source_above_the_new_cap_is_refused()
     {
         var blockBytes = System.Text.Encoding.UTF8.GetBytes(BuildBlock());
