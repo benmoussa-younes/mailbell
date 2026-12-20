@@ -54,7 +54,7 @@ cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: mailbell
 Version: $version-1
 Architecture: amd64
-Maintainer: Younes Benmoussa <younes.benmoussa@bit-crafts.com>
+Maintainer: Younes BENMOUSSA <younes.benmoussa@bit-crafts.com>
 Installed-Size: $installed_size
 Depends: libc6, libfontconfig1, libfreetype6, libx11-6, libice6, libsm6, libxext6, libxrandr2, libxi6, libxcursor1
 Section: net
@@ -63,8 +63,8 @@ Homepage: https://github.com/benmoussa-younes/mailbell
 Description: desktop and command-line reader for local mbox and Maildir mail
  Mail Bell is a lightweight desktop viewer and headless command-line reader
  for local mbox and Maildir mail on Debian. It discovers system and home
- mailboxes, lists, searches and reads messages, renders their text as plain
- text and remembers read and hidden state in an owner-only state file.
+ mailboxes, lists, searches and reads messages, shows them as plain text
+ and remembers read and hidden state in an owner-only state file.
  .
  Mail files are never locked or rewritten, Maildir files are never moved or
  renamed, the application runs unprivileged, never sends mail and never uses

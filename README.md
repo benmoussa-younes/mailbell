@@ -39,7 +39,7 @@ By default Mail Bell reads:
 
 - mbox: `/var/mail/<user>`, `~/Mail/*`, `~/mail/*`, `~/mbox`, `~/Mailbox`.
 - Maildir: `~/Maildir` and `~/.maildir` (root and `.*` Maildir++ folders; `cur` and `new` only).
-- State: `$XDG_STATE_HOME/benmoussa/mailbell/state.json`; without an owned XDG state home it resolves from the effective user, root using `/root`.
+- State: `$XDG_STATE_HOME/benmoussa/mailbell/state.json`; without an XDG state home owned by the effective user it resolves from the effective user's home, with root using `/root`.
 
 ## Command line
 
@@ -84,6 +84,6 @@ mail files.
 
 ## Maintainers
 
-Maintained by Younes BENMOUSSA. Maintained as is by one author: no support
-contract, service level or warranty beyond the licence. External contributions
-are not accepted; forks are welcome. Status: version 0.3.0 on Core v0.5.0.
+Maintained by Younes BENMOUSSA as a single-author project: no support contract,
+service level or warranty beyond the licence. Forks are welcome. Status:
+version 0.3.0 on Core v0.5.0.

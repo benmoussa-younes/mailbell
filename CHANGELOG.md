@@ -22,8 +22,7 @@
   effective uid.
 - Raise the mbox source bound to 64 MiB with a bounded streaming scan and
   indexed message reads; update `SECURITY.md` bounds.
-- Use the dark tile background for the Mail Bell icon, matching Vigil and
-  Diagnostics.
+- Use the dark tile background for the Mail Bell icon.
 
 ## [0.2.0] — 2026-12-19
 
